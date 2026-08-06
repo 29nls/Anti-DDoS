@@ -1097,15 +1097,6 @@ class TestRuleInterface:
 
     def test_engine_with_custom_rules_only(self):
         """Engine should accept a custom rule list at construction."""
-        class SlowlorisRule(DetectionRule):
-            attack_type = 'Slowloris'
-
-            def matches(self, packet):
-                return False  # placeholder
-
-            def get_port(self, packet):
-                return 'N/A'
-
         eng = DetectionEngine(rules=[SlowlorisRule()])
         try:
             assert eng.get_rule_types() == ['Slowloris']
