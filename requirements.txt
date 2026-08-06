@@ -1,0 +1,11 @@
+# Anti-DDoS System v2.0 - Dependencies
+
+# Core dependencies (required)
+scapy>=2.5.0
+geoip2>=4.0.0
+ttkbootstrap>=1.10.0
+pyperclip>=1.8.0
+
+# Optional dependencies (for enhanced features)
+matplotlib>=3.5.0    # For real-time visualization charts
+reportlab>=4.0.0     # For PDF report export

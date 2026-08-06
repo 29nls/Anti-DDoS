@@ -1,0 +1,10 @@
+{
+  "RATE_LIMIT_INTERVAL": 1.0,
+  "RATE_LIMIT_BURST": 1,
+  "AUTO_BLOCK_THRESHOLD": 100,
+  "AUTO_BLOCK_ENABLED": true,
+  "LOG_FILE": "antiddos.log",
+  "LOG_MAX_SIZE": 5242880,
+  "LOG_BACKUP_COUNT": 3,
+  "DB_PATH": "attacks.db"
+}

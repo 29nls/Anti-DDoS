@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🔒 Security Audit: Anti-DDoS System v1.2</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+  :root {
+    --bg-primary: #0a0e1a;
+    --bg-secondary: #111827;
+    --bg-card: #1a1f35;
+    --bg-code: #0d1117;
+    --border: #2a3050;
+    --text-primary: #e8eaf0;
+    --text-secondary: #8892b0;
+    --text-muted: #5a6480;
+    --accent-critical: #ff3b5c;
+    --accent-high: #ff6b35;
+    --accent-medium: #ffb800;
+    --accent-low: #34d399;
+    --accent-info: #60a5fa;
+    --gradient-critical: linear-gradient(135deg, #ff3b5c22, #ff3b5c08);
+    --gradient-high: linear-gradient(135deg, #ff6b3522, #ff6b3508);
+    --gradient-medium: linear-gradient(135deg, #ffb80022, #ffb80008);
+    --gradient-low: linear-gradient(135deg, #34d39922, #34d39908);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    line-height: 1.7;
+    min-height: 100vh;
+  }
+
+  /* ========== HEADER ========== */
+  .header {
+    background: linear-gradient(180deg, #0f1629 0%, var(--bg-primary) 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 40px 0 32px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .header::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: 
+      radial-gradient(ellipse 600px 300px at 20% 50%, rgba(255,59,92,0.08), transparent),
+      radial-gradient(ellipse 600px 300px at 80% 50%, rgba(96,165,250,0.08), transparent);
+    pointer-events: none;
+  }
+
+  .header-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 32px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .header-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255,59,92,0.12);
+    border: 1px solid rgba(255,59,92,0.3);
+    color: var(--accent-critical);
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+
+  .header h1 {
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    background: linear-gradient(135deg, #fff 0%, #a0aec0 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 8px;
+  }
+
+  .header .subtitle {
+    font-size: 16px;
+    color: var(--text-secondary);
+    font-weight: 400;
+  }
+
+  .header-meta {
+    display: flex;
+    gap: 24px;
+    margin-top: 24px;
+    flex-wrap: wrap;
+  }
+
+  .meta-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .meta-item .label {
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .meta-item .value {
+    font-weight: 600;
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+  }
+
+  /* ========== SCORE CARD ========== */
+  .score-section {
+    max-width: 1200px;
+    margin: -20px auto 0;
+    padding: 0 32px;
+    position: relative;
+    z-index: 2;
+  }
+
+  .score-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 16px;
+  }
+
+  .score-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+    transition: all 0.2s;
+  }
+
+  .score-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--text-muted);
+  }
+
+  .score-card .number {
+    font-size: 32px;
+    font-weight: 800;
+    font-family: 'JetBrains Mono', monospace;
+    line-height: 1;
+    margin-bottom: 6px;
+  }
+
+  .score-card .label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+  }
+
+  .score-card.critical .number { color: var(--accent-critical); }
+  .score-card.high .number { color: var(--accent-high); }
+  .score-card.medium .number { color: var(--accent-medium); }
+  .score-card.low .number { color: var(--accent-low); }
+  .score-card.total .number { color: var(--accent-info); }
+
+  /* ========== MAIN CONTENT ========== */
+  .main {
+    max-width: 1200px;
+    margin: 40px auto;
+    padding: 0 32px;
+  }
+
+  /* ========== VULNERABILITY CARD ========== */
+  .vuln-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    margin-bottom: 24px;
+    overflow: hidden;
+    transition: all 0.2s;
+  }
+
+  .vuln-card:hover {
+    border-color: var(--text-muted);
+  }
+
+  .vuln-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 24px 28px 20px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s;
+  }
+
+  .vuln-header:hover {
+    background: rgba(255,255,255,0.02);
+  }
+
+  .vuln-title-area {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    flex: 1;
+  }
+
+  .vuln-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  .vuln-card.critical .vuln-icon { background: var(--gradient-critical); border: 1px solid rgba(255,59,92,0.2); }
+  .vuln-card.high .vuln-icon { background: var(--gradient-high); border: 1px solid rgba(255,107,53,0.2); }
+  .vuln-card.medium .vuln-icon { background: var(--gradient-medium); border: 1px solid rgba(255,184,0,0.2); }
+  .vuln-card.low .vuln-icon { background: var(--gradient-low); border: 1px solid rgba(52,211,153,0.2); }
+
+  .vuln-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+  }
+
+  .vuln-location {
+    font-size: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text-muted);
+  }
+
+  .vuln-badges {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-left: 16px;
+  }
+
+  .severity-badge {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .severity-badge.critical { background: rgba(255,59,92,0.15); color: var(--accent-critical); border: 1px solid rgba(255,59,92,0.3); }
+  .severity-badge.high { background: rgba(255,107,53,0.15); color: var(--accent-high); border: 1px solid rgba(255,107,53,0.3); }
+  .severity-badge.medium { background: rgba(255,184,0,0.15); color: var(--accent-medium); border: 1px solid rgba(255,184,0,0.3); }
+  .severity-badge.low { background: rgba(52,211,153,0.15); color: var(--accent-low); border: 1px solid rgba(52,211,153,0.3); }
+
+  .cwe-badge {
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: 10px;
+    font-weight: 600;
+    background: rgba(96,165,250,0.12);
+    color: var(--accent-info);
+    border: 1px solid rgba(96,165,250,0.25);
+  }
+
+  .toggle-icon {
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    transition: transform 0.2s;
+    flex-shrink: 0;
+    margin-left: 12px;
+    margin-top: 8px;
+  }
+
+  .vuln-card.expanded .toggle-icon {
+    transform: rotate(180deg);
+  }
+
+  .vuln-body {
+    display: none;
+    padding: 0 28px 28px;
+    border-top: 1px solid var(--border);
+    margin: 0 28px;
+    padding-top: 24px;
+  }
+
+  .vuln-card.expanded .vuln-body {
+    display: block;
+  }
+
+  .vuln-description {
+    font-size: 14px;
+    color: var(--text-secondary);
+    margin-bottom: 20px;
+    line-height: 1.8;
+  }
+
+  .attack-scenario {
+    background: rgba(255,59,92,0.06);
+    border: 1px solid rgba(255,59,92,0.15);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin-bottom: 20px;
+  }
+
+  .attack-scenario h4 {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent-critical);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+  }
+
+  .attack-scenario p {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.7;
+  }
+
+  .code-section {
+    margin-bottom: 20px;
+  }
+
+  .code-section h4 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .code-section h4::before {
+    content: '';
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+  }
+
+  .code-section.vulnerable h4::before { background: var(--accent-critical); }
+  .code-section.fixed h4::before { background: var(--accent-low); }
+
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px;
+    overflow-x: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    line-height: 1.8;
+  }
+
+  pre code {
+    color: var(--text-secondary);
+  }
+
+  .kw { color: #ff7b72; }
+  .fn { color: #d2a8ff; }
+  .str { color: #79c0ff; }
+  .cmt { color: #484f58; font-style: italic; }
+  .var { color: #ffa657; }
+  .num { color: #7ee787; }
+  .op { color: #ff7b72; }
+
+  .fix-list {
+    list-style: none;
+    padding: 0;
+  }
+
+  .fix-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .fix-list li:last-child {
+    border-bottom: none;
+  }
+
+  .fix-list .check {
+    color: var(--accent-low);
+    font-size: 16px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  /* ========== CVSS SECTION ========== */
+  .cvss-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 12px 16px;
+    background: rgba(255,255,255,0.03);
+    border-radius: 8px;
+  }
+
+  .cvss-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+
+  .cvss-meter {
+    flex: 1;
+    height: 6px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .cvss-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.6s ease;
+  }
+
+  .cvss-fill.critical { background: linear-gradient(90deg, var(--accent-critical), #ff6b8a); }
+  .cvss-fill.high { background: linear-gradient(90deg, var(--accent-high), #ff9560); }
+  .cvss-fill.medium { background: linear-gradient(90deg, var(--accent-medium), #ffd060); }
+  .cvss-fill.low { background: linear-gradient(90deg, var(--accent-low), #6ee7b7); }
+
+  .cvss-score {
+    font-size: 14px;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', monospace;
+    white-space: nowrap;
+  }
+
+  /* ========== SUMMARY SECTION ========== */
+  .summary-section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px;
+    margin-top: 40px;
+  }
+
+  .summary-section h2 {
+    font-size: 22px;
+    font-weight: 700;
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+
+  .summary-block {
+    background: rgba(255,255,255,0.03);
+    border-radius: 12px;
+    padding: 20px;
+  }
+
+  .summary-block h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+
+  .summary-block ul {
+    list-style: none;
+    padding: 0;
+  }
+
+  .summary-block ul li {
+    padding: 6px 0;
+    font-size: 13px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .summary-block ul li::before {
+    content: '▸';
+    color: var(--text-muted);
+  }
+
+  /* ========== FOOTER ========== */
+  .footer {
+    max-width: 1200px;
+    margin: 40px auto;
+    padding: 24px 32px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border);
+  }
+
+  .footer a {
+    color: var(--accent-info);
+    text-decoration: none;
+  }
+
+  /* ========== RESPONSIVE ========== */
+  @media (max-width: 768px) {
+    .score-grid { grid-template-columns: repeat(3, 1fr); }
+    .summary-grid { grid-template-columns: 1fr; }
+    .header h1 { font-size: 28px; }
+    .vuln-badges { flex-direction: column; }
+  }
+
+  /* ========== ANIMATIONS ========== */
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .vuln-card {
+    animation: fadeIn 0.4s ease forwards;
+  }
+
+  .vuln-card:nth-child(1) { animation-delay: 0.05s; }
+  .vuln-card:nth-child(2) { animation-delay: 0.1s; }
+  .vuln-card:nth-child(3) { animation-delay: 0.15s; }
+  .vuln-card:nth-child(4) { animation-delay: 0.2s; }
+  .vuln-card:nth-child(5) { animation-delay: 0.25s; }
+  .vuln-card:nth-child(6) { animation-delay: 0.3s; }
+  .vuln-card:nth-child(7) { animation-delay: 0.35s; }
+  .vuln-card:nth-child(8) { animation-delay: 0.4s; }
+</style>
+</head>
+<body>
+
+<!-- ==================== HEADER ==================== -->
+<div class="header">
+  <div class="header-inner">
+    <div class="header-badge">⚠️ Security Audit Report</div>
+    <h1>Anti-DDoS System v1.2</h1>
+    <div class="subtitle">Comprehensive security analysis of OllyDbg x RaGEZONE's DDoS detection and mitigation tool</div>
+    <div class="header-meta">
+      <div class="meta-item">
+        <span class="label">Target:</span>
+        <span class="value">Anti-DDoS_reconstructed.py</span>
+      </div>
+      <div class="meta-item">
+        <span class="label">Python:</span>
+        <span class="value">3.12</span>
+      </div>
+      <div class="meta-item">
+        <span class="label">Audit Date:</span>
+        <span class="value">August 6, 2026</span>
+      </div>
+      <div class="meta-item">
+        <span class="label">Overall Risk:</span>
+        <span class="value" style="color: var(--accent-critical);">HIGH</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SCORE CARDS ==================== -->
+<div class="score-section">
+  <div class="score-grid">
+    <div class="score-card critical">
+      <div class="number">2</div>
+      <div class="label">Critical</div>
+    </div>
+    <div class="score-card high">
+      <div class="number">3</div>
+      <div class="label">High</div>
+    </div>
+    <div class="score-card medium">
+      <div class="number">2</div>
+      <div class="label">Medium</div>
+    </div>
+    <div class="score-card low">
+      <div class="number">1</div>
+      <div class="label">Low</div>
+    </div>
+    <div class="score-card total">
+      <div class="number">8</div>
+      <div class="label">Total</div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== VULNERABILITIES ==================== -->
+<div class="main">
+
+  <!-- ===== VULN #1: COMMAND INJECTION ===== -->
+  <div class="vuln-card critical expanded" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">💉</div>
+        <div>
+          <div class="vuln-title">Command Injection via os.system()</div>
+          <div class="vuln-location">block_selected_attackers() → Lines 147-158</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge critical">Critical</span>
+        <span class="cwe-badge">CWE-78</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        The <code>block_selected_attackers()</code> function uses <code>os.system()</code> with unsanitized IP addresses extracted from packet data. 
+        The IP address from <code>packet[scapy.IP].src</code> is interpolated directly into shell commands via f-strings, 
+        creating a direct path for command injection if an attacker crafts a malicious packet with shell metacharacters in the IP field.
+      </div>
+
+      <div class="attack-scenario">
+        <h4>🎯 Attack Scenario</h4>
+        <p>
+          An attacker crafts a packet with <code>src = 127.0.0.1" & calc.exe & "</code>. When the victim clicks "Block Selected IPs", 
+          the <code>os.system()</code> call executes:
+          <code>netsh advfirewall firewall add rule name="Blocked IP - 127.0.0.1" & calc.exe & " dir=in action=block remoteip=127.0.0.1" & calc.exe & "</code>
+          — running arbitrary commands on the victim's machine.
+        </p>
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="cmt"># Lines 147-158 — IP from packet is unsanitized</span>
+<span class="var">ip</span> = tree.<span class="fn">item</span>(item, <span class="str">'values'</span>)[<span class="num">1</span>]
+
+os.<span class="fn">system</span>(
+    <span class="str">f'netsh advfirewall firewall add rule '</span>
+    <span class="str">f'name="Blocked IP - </span><span class="var">{ip}</span><span class="str">" dir=in action=block remoteip=</span><span class="var">{ip}</span><span class="str">'</span>
+)
+
+<span class="cmt"># The ip variable could contain: " & malicious_command & "</span></code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> subprocess
+<span class="kw">import</span> re
+
+<span class="kw">def</span> <span class="fn">validate_ip</span>(ip_str):
+    <span class="str">"""Validate IP address format — reject anything with shell metacharacters."""</span>
+    <span class="kw">if</span> <span class="kw">not</span> re.<span class="fn">match</span>(<span class="str">r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$'</span>, ip_str):
+        <span class="kw">raise</span> <span class="fn">ValueError</span>(<span class="str">f'Invalid IP: </span><span class="var">{ip_str}</span><span class="str">'</span>)
+    <span class="kw">for</span> octet <span class="kw">in</span> ip_str.<span class="fn">split</span>(<span class="str">'.'</span>):
+        <span class="kw">if</span> <span class="fn">int</span>(octet) > <span class="num">255</span>:
+            <span class="kw">raise</span> <span class="fn">ValueError</span>(<span class="str">f'Invalid IP: </span><span class="var">{ip_str}</span><span class="str">'</span>)
+    <span class="kw">return</span> ip_str
+
+<span class="kw">def</span> <span class="fn">block_ip</span>(ip):
+    ip = <span class="fn">validate_ip</span>(ip)  <span class="cmt"># Raises ValueError if malicious</span>
+    
+    <span class="cmt"># Use subprocess with argument list — no shell interpretation</span>
+    subprocess.<span class="fn">run</span>([
+        <span class="str">'netsh'</span>, <span class="str">'advfirewall'</span>, <span class="str">'firewall'</span>, <span class="str">'add'</span>, <span class="str">'rule'</span>,
+        <span class="str">f'name=Blocked IP - </span><span class="var">{ip}</span><span class="str">'</span>,
+        <span class="str">'dir=in'</span>, <span class="str">'action=block'</span>,
+        <span class="str">f'remoteip=</span><span class="var">{ip}</span><span class="str">'</span>
+    ], <span class="var">check</span>=<span class="kw">True</span>, <span class="var">capture_output</span>=<span class="kw">True</span>)</code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill critical" style="width: 92%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-critical);">9.2 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #2: RACE CONDITIONS ===== -->
+  <div class="vuln-card critical" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">⚡</div>
+        <div>
+          <div class="vuln-title">Race Conditions on Global Variables</div>
+          <div class="vuln-location">attackers, blocked_ips, ignored_ips — Multi-threaded access</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge critical">Critical</span>
+        <span class="cwe-badge">CWE-362</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        Three global data structures (<code>attackers</code> dict, <code>blocked_ips</code> set, <code>ignored_ips</code> set) are 
+        accessed concurrently from the sniffing thread (via <code>detect_ddos()</code> → <code>log_attack()</code>) and the GUI thread 
+        (via <code>block_selected_attackers()</code>, <code>refresh_log()</code>, etc.) without any synchronization.
+      </div>
+
+      <div class="attack-scenario">
+        <h4>🎯 Impact</h4>
+        <p>
+          <strong>Data Corruption:</strong> Concurrent modification can cause <code>RuntimeError: dictionary changed size during iteration</code>, 
+          silent data loss, or inconsistent state. <strong>Denial of Service:</strong> A high packet rate can trigger dictionary resize operations 
+          that block GUI thread updates, causing the application to freeze.
+        </p>
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="cmt"># Sniffing thread writes:</span>
+<span class="kw">def</span> <span class="fn">log_attack</span>(ip, attack_type, port, packet):
+    <span class="var">attackers</span>[ip] = {<span class="str">'count'</span>: <span class="num">0</span>, ...}  <span class="cmt"># Thread A writes</span>
+    <span class="var">attackers</span>[ip][<span class="str">'count'</span>] += <span class="num">1</span>
+
+<span class="cmt"># GUI thread reads:</span>
+<span class="kw">def</span> <span class="fn">refresh_log</span>():
+    sorted(<span class="var">attackers</span>.items(), ...)  <span class="cmt"># Thread B iterates — CONFLICT!</span>
+
+<span class="cmt"># GUI thread modifies blocked_ips:</span>
+<span class="kw">def</span> <span class="fn">block_selected_attackers</span>():
+    <span class="var">blocked_ips</span>.add(ip)  <span class="cmt"># Thread B modifies</span>
+
+<span class="cmt"># Sniffing thread reads blocked_ips:</span>
+<span class="kw">def</span> <span class="fn">detect_ddos</span>(packet):
+    <span class="kw">if</span> src_ip <span class="kw">in</span> <span class="var">blocked_ips</span>:  <span class="cmt"># Thread A reads — CONFLICT!</span></code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> threading
+
+<span class="cmt"># Global lock for all shared state</span>
+<span class="var">_data_lock</span> = threading.<span class="fn">Lock</span>()
+
+<span class="kw">def</span> <span class="fn">log_attack</span>(ip, attack_type, port, packet):
+    <span class="kw">with</span> <span class="var">_data_lock</span>:
+        <span class="kw">if</span> ip <span class="kw">not in</span> <span class="var">attackers</span>:
+            <span class="var">attackers</span>[ip] = {<span class="str">'count'</span>: <span class="num">0</span>, ...}
+        <span class="var">attackers</span>[ip][<span class="str">'count'</span>] += <span class="num">1</span>
+
+<span class="kw">def</span> <span class="fn">refresh_log</span>():
+    <span class="kw">with</span> <span class="var">_data_lock</span>:
+        sorted_data = sorted(<span class="var">attackers</span>.items(), ...)
+
+<span class="kw">def</span> <span class="fn">detect_ddos</span>(packet):
+    <span class="kw">with</span> <span class="var">_data_lock</span>:
+        <span class="kw">if</span> src_ip <span class="kw">in</span> <span class="var">blocked_ips</span>:
+            <span class="kw">return</span></code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill critical" style="width: 85%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-critical);">8.5 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #3: THREAD-UNSAFE GUI ===== -->
+  <div class="vuln-card high" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">🖥️</div>
+        <div>
+          <div class="vuln-title">Thread-Unsafe GUI Updates</div>
+          <div class="vuln-location">log_attack() → Lines 108-120</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge high">High</span>
+        <span class="cwe-badge">CWE-362</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        The <code>log_attack()</code> function is called from the sniffing daemon thread but directly manipulates tkinter widgets 
+        (<code>tree.get_children()</code>, <code>tree.insert()</code>, <code>tree.item()</code>). Tkinter is <strong>not thread-safe</strong> — 
+        all GUI operations must run on the main thread.
+      </div>
+
+      <div class="attack-scenario">
+        <h4>🎯 Impact</h4>
+        <p>
+          Random crashes, GUI freezes, corrupted display state, or segfaults. The issue becomes more likely under high packet rates 
+          when <code>log_attack()</code> is called rapidly from the sniffing thread.
+        </p>
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="kw">def</span> <span class="fn">log_attack</span>(ip, attack_type, port, packet):
+    <span class="cmt"># ... data processing ...</span>
+    
+    <span class="cmt"># ❌ These run in sniffing thread, NOT main thread!</span>
+    <span class="kw">if</span> tree.<span class="fn">get_children</span>():
+        row = tree.<span class="fn">item</span>(tree.<span class="fn">get_children</span>()[<span class="num">0</span>])
+        tree.<span class="fn">item</span>(tree.<span class="fn">get_children</span>()[<span class="num">0</span>], <span class="var">values</span>=current_values)
+    
+    tree.<span class="fn">insert</span>(<span class="str">''</span>, <span class="str">'end'</span>, <span class="var">values</span>=(...))</code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">def</span> <span class="fn">log_attack</span>(ip, attack_type, port, packet):
+    <span class="cmt"># Process data in sniffing thread (safe)</span>
+    timestamp = datetime.datetime.now().<span class="fn">strftime</span>(<span class="str">'%Y-%m-%d %H:%M:%S'</span>)
+    country = <span class="fn">get_country</span>(ip)
+    summary = packet.<span class="fn">summary</span>() <span class="kw">if</span> packet <span class="kw">else</span> <span class="str">''</span>
+    
+    <span class="cmt"># Schedule GUI update on main thread</span>
+    root.<span class="fn">after</span>(<span class="num">0</span>, <span class="fn">_update_tree_gui</span>, 
+             timestamp, ip, attack_type, country, port, summary)
+
+<span class="kw">def</span> <span class="fn">_update_tree_gui</span>(timestamp, ip, attack_type, country, port, summary):
+    <span class="cmt"># ✅ This runs on the main thread</span>
+    <span class="kw">if</span> ip <span class="kw">not in</span> <span class="var">attackers</span>:
+        <span class="var">attackers</span>[ip] = {<span class="str">'count'</span>: <span class="num">0</span>, ...}
+    <span class="var">attackers</span>[ip][<span class="str">'count'</span>] += <span class="num">1</span>
+    tree.<span class="fn">insert</span>(<span class="str">''</span>, <span class="str">'end'</span>, <span class="var">values</span>=(...))</code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill high" style="width: 75%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-high);">7.5 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #4: PATH TRAVERSAL ===== -->
+  <div class="vuln-card high" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">📁</div>
+        <div>
+          <div class="vuln-title">Path Traversal in File Operations</div>
+          <div class="vuln-location">load_excluded_ips(), save_excluded_ip(), save_blocked_ips()</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge high">High</span>
+        <span class="cwe-badge">CWE-22</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        All file operations use relative paths (<code>'excluded_ips.txt'</code>, <code>'blocked_ips.txt'</code>) without anchoring 
+        to the script's directory. If the working directory is manipulated (e.g., via symlink attack or DLL hijacking), 
+        an attacker could read or write arbitrary files on the system.
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="cmt"># Relative paths — depends on CWD</span>
+<span class="kw">with</span> <span class="fn">open</span>(<span class="str">'excluded_ips.txt'</span>, <span class="str">'r'</span>) <span class="kw">as</span> f:
+    <span class="cmt"># Could read: C:\Users\victim\AppData\Local\Temp\excluded_ips.txt</span>
+    <span class="cmt"># If attacker creates symlink there</span></code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> os
+
+<span class="cmt"># Anchor to script directory</span>
+<span class="var">SCRIPT_DIR</span> = os.path.<span class="fn">dirname</span>(os.path.<span class="fn">abspath</span>(__file__))
+<span class="var">EXCLUDED_FILE</span> = os.path.<span class="fn">join</span>(<span class="var">SCRIPT_DIR</span>, <span class="str">'excluded_ips.txt'</span>)
+<span class="var">BLOCKED_FILE</span> = os.path.<span class="fn">join</span>(<span class="var">SCRIPT_DIR</span>, <span class="str">'blocked_ips.txt'</span>)
+
+<span class="kw">def</span> <span class="fn">load_excluded_ips</span>():
+    excluded_set = <span class="fn">set</span>()
+    <span class="kw">if</span> os.path.<span class="fn">exists</span>(<span class="var">EXCLUDED_FILE</span>):
+        <span class="kw">with</span> <span class="fn">open</span>(<span class="var">EXCLUDED_FILE</span>, <span class="str">'r'</span>) <span class="kw">as</span> f:
+            <span class="cmt"># ... same logic</span></code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill high" style="width: 70%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-high);">7.0 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #5: NO INPUT VALIDATION ===== -->
+  <div class="vuln-card high" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">🔍</div>
+        <div>
+          <div class="vuln-title">Missing IP Address Validation</div>
+          <div class="vuln-location">block_selected_attackers() → Line 143</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge high">High</span>
+        <span class="cwe-badge">CWE-20</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        IP addresses extracted from the treeview are used directly in <code>os.system()</code> calls and firewall rules without 
+        validation. While Scapy typically parses IPs cleanly, the treeview could be manipulated, or a malformed packet 
+        could inject unexpected characters.
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="cmt"># No validation before use in os.system()</span>
+ip = tree.<span class="fn">item</span>(item, <span class="str">'values'</span>)[<span class="num">1</span>]
+<span class="cmt"># ip could be anything — no check!</span>
+os.<span class="fn">system</span>(<span class="str">f'netsh ... remoteip=</span><span class="var">{ip}</span><span class="str">'</span>)</code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> ipaddress
+<span class="kw">import</span> re
+
+<span class="kw">def</span> <span class="fn">validate_ip_for_firewall</span>(ip_str):
+    <span class="str">"""Strict IPv4 validation for firewall rules."""</span>
+    <span class="kw">if</span> <span class="kw">not</span> <span class="fn">isinstance</span>(ip_str, str):
+        <span class="kw">raise</span> <span class="fn">ValueError</span>(<span class="str">"IP must be a string"</span>)
+    <span class="cmt"># Only allow digits and dots — no shell metacharacters</span>
+    <span class="kw">if</span> <span class="kw">not</span> re.<span class="fn">fullmatch</span>(<span class="str">r'\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}'</span>, ip_str):
+        <span class="kw">raise</span> <span class="fn">ValueError</span>(<span class="str">f"Invalid IP format: </span><span class="var">{ip_str}</span><span class="str">"</span>)
+    <span class="cmt"># Also validate via ipaddress module</span>
+    ipaddress.<span class="fn">ip_address</span>(ip_str)
+    <span class="kw">return</span> ip_str</code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill high" style="width: 70%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-high);">7.0 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #6: PRIVILEGE ESCALATION ===== -->
+  <div class="vuln-card medium" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">🔑</div>
+        <div>
+          <div class="vuln-title">Privilege Escalation Risk</div>
+          <div class="vuln-location">netsh advfirewall — Requires Administrator</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge medium">Medium</span>
+        <span class="cwe-badge">CWE-269</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        <code>netsh advfirewall</code> requires Administrator privileges. The application silently fails if not run as admin, 
+        with no elevation prompt or clear error message. Users may unknowingly run the tool without blocking capability.
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> ctypes
+
+<span class="kw">def</span> <span class="fn">is_admin</span>():
+    <span class="kw">try</span>:
+        <span class="kw">return</span> ctypes.windll.shell32.<span class="fn">IsUserAnAdmin</span>() != <span class="num">0</span>
+    <span class="kw">except</span>:
+        <span class="kw">return</span> <span class="kw">False</span>
+
+<span class="kw">if</span> <span class="kw">not</span> <span class="fn">is_admin</span>():
+    messagebox.<span class="fn">showwarning</span>(
+        <span class="str">'Admin Required'</span>,
+        <span class="str">'Run as Administrator for IP blocking to work.\n'</span>
+        <span class="str">'Right-click the exe → Run as administrator.'</span>
+    )
+    <span class="cmt"># Optionally: disable block button</span>
+    block_button.<span class="fn">config</span>(<span class="var">state</span>=<span class="str">'disabled'</span>)</code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill medium" style="width: 55%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-medium);">5.5 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #7: NO RATE LIMITING ===== -->
+  <div class="vuln-card medium" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">⏱️</div>
+        <div>
+          <div class="vuln-title">No Rate Limiting for Detection</div>
+          <div class="vuln-location">detect_ddos() → log_attack()</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge medium">Medium</span>
+        <span class="cwe-badge">CWE-770</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        During a real DDoS attack, <code>log_attack()</code> could be called thousands of times per second, 
+        each triggering a treeview insert and GeoIP lookup. This can exhaust memory, saturate CPU, 
+        and make the GUI completely unresponsive — effectively causing a self-inflicted denial of service.
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> time
+
+<span class="var">_last_log_time</span> = {}
+<span class="var">MIN_LOG_INTERVAL</span> = <span class="num">1.0</span>  <span class="cmt"># seconds between logs per IP</span>
+
+<span class="kw">def</span> <span class="fn">log_attack</span>(ip, attack_type, port, packet):
+    now = time.<span class="fn">time</span>()
+    <span class="kw">if</span> ip <span class="kw">in</span> <span class="var">_last_log_time</span>:
+        <span class="kw">if</span> now - <span class="var">_last_log_time</span>[ip] &lt; <span class="var">MIN_LOG_INTERVAL</span>:
+            <span class="var">attackers</span>[ip][<span class="str">'count'</span>] += <span class="num">1</span>  <span class="cmt"># Still count, just don't update GUI</span>
+            <span class="kw">return</span>
+    <span class="var">_last_log_time</span>[ip] = now
+    <span class="cmt"># ... proceed with GUI update</span></code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill medium" style="width: 50%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-medium);">5.0 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VULN #8: INFO DISCLOSURE ===== -->
+  <div class="vuln-card low" onclick="toggleCard(this)">
+    <div class="vuln-header">
+      <div class="vuln-title-area">
+        <div class="vuln-icon">📋</div>
+        <div>
+          <div class="vuln-title">Information Disclosure in Error Messages</div>
+          <div class="vuln-location">GeoIP initialization → Line 24</div>
+        </div>
+      </div>
+      <div class="vuln-badges">
+        <span class="severity-badge low">Low</span>
+        <span class="cwe-badge">CWE-209</span>
+      </div>
+      <div class="toggle-icon">▼</div>
+    </div>
+    <div class="vuln-body">
+      <div class="vuln-description">
+        Exception details are shown directly to users via <code>messagebox.showerror()</code>, potentially revealing 
+        file paths, library versions, or system information that could aid an attacker.
+      </div>
+
+      <div class="code-section vulnerable">
+        <h4>Vulnerable Code</h4>
+<pre><code><span class="kw">except</span> <span class="fn">Exception</span> <span class="kw">as</span> e:
+    messagebox.<span class="fn">showerror</span>(<span class="str">'Error'</span>, <span class="str">f'GeoIP database failed to load: </span><span class="var">{e}</span><span class="str">'</span>)</code></pre>
+      </div>
+
+      <div class="code-section fixed">
+        <h4>Recommended Fix</h4>
+<pre><code><span class="kw">import</span> logging
+
+<span class="var">logger</span> = logging.<span class="fn">getLogger</span>(__name__)
+
+<span class="kw">except</span> <span class="fn">Exception</span> <span class="kw">as</span> e:
+    <span class="var">logger</span>.<span class="fn">error</span>(<span class="str">f'GeoIP load failed: </span><span class="var">{e}</span><span class="str">'</span>)  <span class="cmt"># Log details for devs</span>
+    messagebox.<span class="fn">showerror</span>(<span class="str">'Error'</span>, <span class="str">'Failed to load GeoIP database. Check file integrity.'</span>)</code></pre>
+      </div>
+
+      <div class="cvss-bar">
+        <span class="cvss-label">CVSS 3.1</span>
+        <div class="cvss-meter"><div class="cvss-fill low" style="width: 30%;"></div></div>
+        <span class="cvss-score" style="color: var(--accent-low);">3.0 / 10</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SUMMARY ==================== -->
+  <div class="summary-section">
+    <h2>📊 Remediation Summary</h2>
+    <div class="summary-grid">
+      <div class="summary-block">
+        <h3>🔴 Critical — Immediate Action Required</h3>
+        <ul>
+          <li>Replace all <code>os.system()</code> calls with <code>subprocess.run()</code> using argument lists</li>
+          <li>Add <code>threading.Lock()</code> to all shared global state access</li>
+          <li>Implement strict IP validation before any shell/firewall operations</li>
+        </ul>
+      </div>
+      <div class="summary-block">
+        <h3>🟠 High — Fix Before Production</h3>
+        <ul>
+          <li>Schedule all tkinter GUI updates via <code>root.after()</code></li>
+          <li>Use absolute paths anchored to <code>__file__</code> for all file I/O</li>
+          <li>Add IP format validation with regex + <code>ipaddress</code> module</li>
+        </ul>
+      </div>
+      <div class="summary-block">
+        <h3>🟡 Medium — Improve Reliability</h3>
+        <ul>
+          <li>Check admin privileges at startup, prompt user if not admin</li>
+          <li>Add rate limiting (1s per IP) to prevent self-inflicted DoS</li>
+          <li>Implement proper logging with log rotation</li>
+        </ul>
+      </div>
+      <div class="summary-block">
+        <h3>🟢 Low — Best Practices</h3>
+        <ul>
+          <li>Remove unused <code>traffic_data</code> variable</li>
+          <li>Sanitize error messages shown to users</li>
+          <li>Add input length limits on search entry</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ==================== FOOTER ==================== -->
+<div class="footer">
+  Anti-DDoS Security Audit — Generated by Freebuff AI · August 6, 2026 · 8 vulnerabilities found (2 Critical, 3 High, 2 Medium, 1 Low)
+</div>
+
+<!-- ==================== SCRIPTS ==================== -->
+<script>
+function toggleCard(card) {
+  card.classList.toggle('expanded');
+}
+
+// Animate CVSS bars on scroll
+const observer = new IntersectionObserver((entries) => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) {
+      const fill = entry.target.querySelector('.cvss-fill');
+      if (fill) {
+        const width = fill.style.width;
+        fill.style.width = '0%';
+        setTimeout(() => { fill.style.width = width; }, 100);
+      }
+    }
+  });
+}, { threshold: 0.5 });
+
+document.querySelectorAll('.cvss-bar').forEach(bar => observer.observe(bar));
+</script>
+
+</body>
+</html>

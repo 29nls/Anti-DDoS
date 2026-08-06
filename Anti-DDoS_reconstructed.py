@@ -37,6 +37,8 @@ attackers = {}                     # Stores attack records per source IP
 blocked_ips = set()                # Set of already blocked IP addresses
 ignored_ips = set()                # Set of IP/CIDR to exclude from detection
 sniffing = False                   # Current sniffing state
+sniff_thread = None                # Reference to sniffing thread
+_stop_event = threading.Event()    # Event to signal sniffing stop
 
 
 # =============================================================================
@@ -84,22 +86,26 @@ def get_country(ip):
 # =============================================================================
 # IP Validation & Filtering
 # =============================================================================
+_data_lock = threading.Lock()
+
+
 def is_ignored_ip(ip):
     """
     Check if IP is in the exclusion list or matches a CIDR range.
     Supports both single IPs and CIDR notation (e.g., 192.168.1.0/24).
     """
-    try:
-        ip_obj = ipaddress.ip_address(ip)
-        for ignored in ignored_ips:
-            if '/' in ignored:
-                network = ipaddress.ip_network(ignored, strict=False)
-                if ip_obj in network:
+    with _data_lock:
+        try:
+            ip_obj = ipaddress.ip_address(ip)
+            for ignored in ignored_ips:
+                if '/' in ignored:
+                    network = ipaddress.ip_network(ignored, strict=False)
+                    if ip_obj in network:
+                        return True
+                elif ip == ignored:
                     return True
-            elif ip == ignored:
-                return True
-    except ValueError:
-        pass
+        except ValueError:
+            pass
     return False
 
 
@@ -356,20 +362,58 @@ def detect_ddos(packet):
 # =============================================================================
 # Sniffing Control
 # =============================================================================
+def _should_stop(packet):
+    """Stop filter for scapy.sniff — returns True when stop is requested."""
+    return _stop_event.is_set()
+
+
 def start_sniffing():
     """Start packet sniffing in a background daemon thread."""
-    global sniffing
+    global sniffing, sniff_thread
+
+    if sniffing:
+        return  # Already running
+
+    _stop_event.clear()
     sniffing = True
 
     sniff_thread = threading.Thread(
-        target=lambda: scapy.sniff(prn=detect_ddos, store=False),
+        target=lambda: scapy.sniff(
+            prn=detect_ddos,
+            store=False,
+            stop_filter=_should_stop,
+        ),
         daemon=True,
     )
     sniff_thread.start()
 
+    # Update button states
+    start_button.config(state='disabled')
+    stop_button.config(state='normal')
+
     status_label.config(
         text='Sniffing Started...',
         foreground='green',
+    )
+
+
+def stop_sniffing():
+    """Stop the packet sniffing thread gracefully."""
+    global sniffing
+
+    if not sniffing:
+        return
+
+    _stop_event.set()
+    sniffing = False
+
+    # Update button states
+    start_button.config(state='normal')
+    stop_button.config(state='disabled')
+
+    status_label.config(
+        text='Sniffing Stopped.',
+        foreground='orange',
     )
 
 
@@ -451,11 +495,20 @@ button_frame.pack(pady=10, fill='x')
 # Control Buttons
 start_button = tb.Button(
     button_frame,
-    text='Start Detection',
+    text='▶ Start Detection',
     bootstyle='primary-outline',
     command=start_sniffing,
 )
 start_button.pack(side='left', padx=5)
+
+stop_button = tb.Button(
+    button_frame,
+    text='⏹ Stop Detection',
+    bootstyle='danger-outline',
+    command=stop_sniffing,
+    state='disabled',
+)
+stop_button.pack(side='left', padx=5)
 
 block_button = tb.Button(
     button_frame,
