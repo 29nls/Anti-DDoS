@@ -1,0 +1,40 @@
+# =============================================================================
+# Anti-DDoS System v2.1 - 'Server' aggressive profile (YAML)
+# =============================================================================
+#
+# HOW TO USE
+#   Rename to config.server.yaml (drop the ".example") and launch with:
+#       python Anti-DDoS_enhanced.py --profile server
+#   or set "CONFIG_PROFILE": "server" in the base config file.
+#   Requires PyYAML:  pip install pyyaml
+#   Without PyYAML, rename config.server.example.json to config.server.json
+#   instead (identical keys, comment-free: JSON cannot hold comments).
+#
+#   This profile is a PARTIAL OVERRIDE on top of the base config: only the
+#   keys below change; everything else keeps its default. Every value here is
+#   validated against the schema - invalid entries fall back to the default
+#   with a logged warning.
+#
+#   Intended for exposed servers under attack: fast reaction to floods.
+#   0.25 s windows with burst 5 keep the GUI responsive under load; a
+#   50-packet threshold blocks attackers in under a second.
+#
+# =============================================================================
+
+# Seconds per rate-limit window per IP. Short windows = fast reaction.
+RATE_LIMIT_INTERVAL: 0.25
+
+# Max events per IP per window, including the first.
+RATE_LIMIT_BURST: 5
+
+# Auto-block an IP after this many packets.
+AUTO_BLOCK_THRESHOLD: 50
+
+# Master switch for automatic IP blocking. ON in this profile.
+AUTO_BLOCK_ENABLED: true
+
+# Max size of one log file in bytes before rotation (10 MB = 10 * 1024 * 1024).
+LOG_MAX_SIZE: 10485760
+
+# Number of rotated backup log files to keep.
+LOG_BACKUP_COUNT: 5

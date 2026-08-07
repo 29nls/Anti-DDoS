@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Detection Rules Module for Anti-DDoS System v2.0
+Detection Rules Module for Anti-DDoS System v2.1
 
 Pluggable DDoS detection rules. Each rule is a small class implementing the
 DetectionRule interface (matches() + get_port() + attack_type). The
@@ -24,7 +24,7 @@ Usage:
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, List
+from typing import Any, List, Tuple
 
 # Optional: scapy for packet layer access.
 # When scapy is unavailable (e.g., in unit tests), placeholder layer classes
@@ -256,6 +256,57 @@ class DnsAmplificationRule(DetectionRule):
         return packet[UDP].dport
 
 
+class NtpAmplificationRule(DetectionRule):
+    """
+    Detect NTP reflection/amplification attack traffic (UDP to port 123).
+
+    NTP amplification floods the victim with responses to spoofed monlist
+    queries, so the visible attack vector in sniffed traffic is the UDP
+    query stream to the amplifier ports (123 by default).
+
+    What it detects:
+    - UDP packets whose destination port is in ``ports``. The amplifier
+      port list is configurable per instance via the ``ports`` constructor
+      argument (e.g. (123, 1900, 11211)) to also cover other classic UDP
+      amplifiers such as SSDP or memcached.
+
+    What it does NOT detect (honest limits):
+    - It cannot see the response direction or the amplification ratio;
+      measuring that requires comparing request vs. response sizes, which
+      needs per-flow state.
+    - It matches ANY UDP packet to a configured port, so legitimate NTP
+      client traffic also matches. As with DnsAmplificationRule, rate
+      limiting + auto-block thresholds separate attack from noise.
+
+    Placement note: keep this BEFORE UdpFloodRule so port-123 UDP is
+    reported as 'NTP Amplification' rather than generic 'UDP Flood'.
+    """
+
+    attack_type = 'NTP Amplification'
+
+    #: Default NTP amplifier port
+    DEFAULT_PORTS: Tuple[int, ...] = (123,)
+
+    def __init__(self, ports: Tuple[int, ...] = DEFAULT_PORTS) -> None:
+        """Create an NTP amplification rule for the given amplifier ports.
+
+        Args:
+            ports: Destination ports treated as amplifiers. An empty tuple
+                makes the rule match nothing (handy for config-driven
+                disabling).
+        """
+        self.ports: Tuple[int, ...] = tuple(ports)
+
+    def matches(self, packet) -> bool:
+        if not packet.haslayer(UDP):
+            return False
+        dport = packet[UDP].dport
+        return bool(dport in self.ports)
+
+    def get_port(self, packet) -> Any:
+        return packet[UDP].dport
+
+
 # =============================================================================
 # Default Rule Set
 # =============================================================================
@@ -290,8 +341,10 @@ def extended_rules() -> List[DetectionRule]:
                       get their own label
     3. HTTP Flood   — any TCP to 80/443, after SYN + Slowloris
     4. DNS Amplif.  — UDP to 53, before generic UDP so it gets its own label
-    5. UDP Flood    — generic UDP, catches everything else on UDP
-    6. ICMP Flood   — generic ICMP
+    5. NTP Amplif.  — UDP to 123 (or configured amplifier ports), before
+                      generic UDP so it gets its own label
+    6. UDP Flood    — generic UDP, catches everything else on UDP
+    7. ICMP Flood   — generic ICMP
 
     The relative priority of the original three (SYN > UDP > ICMP) is
     preserved.
@@ -301,6 +354,7 @@ def extended_rules() -> List[DetectionRule]:
         SlowlorisRule(),
         HttpFloodRule(),
         DnsAmplificationRule(),
+        NtpAmplificationRule(),
         UdpFloodRule(),
         IcmpFloodRule(),
     ]

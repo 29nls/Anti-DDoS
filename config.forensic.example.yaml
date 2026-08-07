@@ -1,0 +1,41 @@
+# =============================================================================
+# Anti-DDoS System v2.1 - 'Forensic' max-logging profile (YAML)
+# =============================================================================
+#
+# HOW TO USE
+#   Rename to config.forensic.yaml (drop the ".example") and launch with:
+#       python Anti-DDoS_enhanced.py --profile forensic
+#   or set "CONFIG_PROFILE": "forensic" in the base config file.
+#   Requires PyYAML:  pip install pyyaml
+#   Without PyYAML, rename config.forensic.example.json to config.forensic.json
+#   instead (identical keys, comment-free: JSON cannot hold comments).
+#
+#   This profile is a PARTIAL OVERRIDE on top of the base config: only the
+#   keys below change; everything else keeps its default. Every value here is
+#   validated against the schema - invalid entries fall back to the default
+#   with a logged warning.
+#
+#   Intended for post-incident analysis: record EVERY event, heavier disk use.
+#   0.1 s windows with burst 50 log up to ~500 events/sec/IP; blocking stays
+#   on at a sane 200-packet threshold so evidence keeps flowing; log rotation
+#   caps total disk use at ~550 MB.
+#
+# =============================================================================
+
+# Seconds per rate-limit window per IP. Very short = maximum capture.
+RATE_LIMIT_INTERVAL: 0.1
+
+# Max events per IP per window, including the first.
+RATE_LIMIT_BURST: 50
+
+# Auto-block an IP after this many packets.
+AUTO_BLOCK_THRESHOLD: 200
+
+# Master switch for automatic IP blocking. ON in this profile.
+AUTO_BLOCK_ENABLED: true
+
+# Max size of one log file in bytes before rotation (50 MB = 50 * 1024 * 1024).
+LOG_MAX_SIZE: 52428800
+
+# Number of rotated backup log files to keep.
+LOG_BACKUP_COUNT: 10

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Anti-DDoS System v2.0 — Enhanced Edition
+Anti-DDoS System v2.1 — Enhanced Edition
 Copyright (c) OllyDbg x RaGEZONE 2025
 
 A Windows-based DDoS Attack Detection and Mitigation System.
@@ -28,6 +28,8 @@ import threading
 import datetime
 import ipaddress
 import os
+import sys
+import copy
 import pyperclip
 import subprocess
 import re
@@ -40,13 +42,13 @@ from typing import Dict, Set, List, Optional, Tuple, Any
 
 # Detection Engine (extracted module)
 from detection_engine import DetectionEngine, DetectionConfig, AttackEvent
-from detection_rules import extended_rules
+from detection_rules import DetectionRule, extended_rules
 
 # Persistent attack history storage
 from storage import AttackStore
 
 # External configuration loader (GUI-free, stdlib only)
-from config_loader import load_config
+from config_loader import load_config, resolve_config, discover_profiles
 
 # Visualization (optional)
 try:
@@ -61,6 +63,13 @@ try:
     HAS_WHITELIST_MANAGER = True
 except ImportError:
     HAS_WHITELIST_MANAGER = False
+
+# Settings Dialog (writes a validated config.json)
+try:
+    from Anti_DDoS_settings import SettingsDialog
+    HAS_SETTINGS_DIALOG = True
+except ImportError:
+    HAS_SETTINGS_DIALOG = False
 
 # PDF Report Generator
 try:
@@ -89,21 +98,70 @@ CONFIG = {
     # Persistent attack history (SQLite)
     'DB_PATH': 'attacks.db',           # Attack history database file
     
+    # Active detection rules (attack type names, runtime-toggleable in the
+    # GUI). The default is auto-synced with extended_rules(); an external
+    # config file may override it, and toggles update it during the session.
+    'RULES': [r.attack_type for r in extended_rules()],
+    
+    # Per-environment profile (empty = none). Set via config file, or
+    # overridden by the --profile command-line flag at launch.
+    'CONFIG_PROFILE': '',
+    
     # Paths (anchored to script directory)
     'SCRIPT_DIR': os.path.dirname(os.path.abspath(__file__)),
 }
 
-# Load external configuration file (config.yaml if PyYAML is available,
-# otherwise config.json). Values are validated; invalid entries fall back
-# to defaults and are reported as warnings once logging is set up below.
-_CONFIG_OVERRIDES, _CONFIG_WARNINGS = load_config(CONFIG, CONFIG['SCRIPT_DIR'])
-CONFIG.update(_CONFIG_OVERRIDES)
+# =============================================================================
+# External Configuration (base file + optional per-environment profile)
+# =============================================================================
+# Snapshot pristine defaults (before any file merge) so a live 'Reload
+# Config' can always re-resolve from a clean baseline.
+_CONFIG_DEFAULTS = copy.deepcopy(CONFIG)
+
+
+def _parse_profile_arg(argv: Optional[List[str]] = None) -> Optional[str]:
+    """Extract the --profile argument from the command line, if any.
+
+    Supports both ``--profile aggressive`` and ``--profile=aggressive``.
+    The first occurrence wins; a flag with no value is treated as absent.
+    """
+    argv = list(argv) if argv is not None else sys.argv
+    for i, arg in enumerate(argv):
+        if arg == '--profile':
+            if i + 1 < len(argv):
+                return argv[i + 1]
+        elif arg.startswith('--profile='):
+            return arg[len('--profile='):]
+    return None
+
+
+# Discover the profile name: the --profile CLI flag wins over the
+# CONFIG_PROFILE key in the base config file. The discovery read's warnings
+# are intentionally dropped — resolve_config below re-reads and re-emits
+# them, so nothing is lost.
+_CLI_PROFILE = _parse_profile_arg()
+_discovery, _ = load_config(_CONFIG_DEFAULTS, CONFIG['SCRIPT_DIR'])
+_PROFILE_NAME = _CLI_PROFILE or _discovery.get('CONFIG_PROFILE') or None
+CONFIG['CONFIG_PROFILE'] = _PROFILE_NAME or ''  # single source of truth
+
+# Load the base config file plus the active profile in one canonical merge
+# (base wins over defaults, profile wins over base). Invalid values fall
+# back to defaults and are reported as warnings once logging is set up.
+_CONFIG_EFFECTIVE, _CONFIG_WARNINGS = resolve_config(
+    _CONFIG_DEFAULTS, CONFIG['SCRIPT_DIR'], profile=_PROFILE_NAME
+)
+CONFIG.update(_CONFIG_EFFECTIVE)
 
 # =============================================================================
 # Logging Setup
 # =============================================================================
+#: The rotating file handler, replaced live by a config reload.
+_log_file_handler: Optional[logging.Handler] = None
+
+
 def setup_logging() -> logging.Logger:
     """Configure file-based logging with rotation."""
+    global _log_file_handler
     log_path = os.path.join(CONFIG['SCRIPT_DIR'], CONFIG['LOG_FILE'])
     
     logger = logging.getLogger('AntiDDoS')
@@ -132,6 +190,7 @@ def setup_logging() -> logging.Logger:
     
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
+    _log_file_handler = file_handler
     
     return logger
 
@@ -140,6 +199,7 @@ logger = setup_logging()
 # Report external config warnings now that logging is available
 for _config_warning in _CONFIG_WARNINGS:
     logger.warning(f'Config: {_config_warning}')
+logger.info(f'Config profile: {_PROFILE_NAME or "default (no profile)"}')
 
 # =============================================================================
 # Detection Engine Initialization
@@ -169,13 +229,43 @@ attack_store = AttackStore(
     db_path=os.path.join(CONFIG['SCRIPT_DIR'], CONFIG['DB_PATH'])
 )
 
+# Rule registry: one instance per built-in rule, keyed by attack type.
+# Rules are stateless (matches()/get_port() are pure), so a single instance
+# can be shared between the registry and the engine's rule list.
+_RULE_REGISTRY: Dict[str, DetectionRule] = {
+    rule.attack_type: rule for rule in extended_rules()
+}
+
+
+def _build_enabled_rules() -> List[DetectionRule]:
+    """
+    Build the engine's rule list from CONFIG['RULES'].
+
+    The result always follows the canonical extended priority order
+    (SYN > Slowloris > HTTP > DNS > UDP > ICMP), regardless of the order
+    the rules were listed in the config file. Unknown names are logged and
+    skipped; duplicates collapse automatically.
+    """
+    enabled_names = set()
+    for name in CONFIG['RULES']:
+        if name not in _RULE_REGISTRY:
+            logger.warning(f'Unknown rule in CONFIG[RULES]: {name}')
+            continue
+        enabled_names.add(name)
+
+    enabled = [_RULE_REGISTRY[name] for name in _RULE_REGISTRY if name in enabled_names]
+    if not enabled:
+        logger.warning('CONFIG[RULES] resolves to no active rules — all detection is disabled')
+    return enabled
+
+
 # Create detection engine instance
 engine = DetectionEngine(
     config=_detection_config,
     geoip_db_path=os.path.join(CONFIG['SCRIPT_DIR'], 'GeoLite2-Country.mmdb'),
     ignored_ips=_initial_ignored,
     store=attack_store,
-    rules=extended_rules(),  # SYN, HTTP, DNS, UDP, ICMP (first-match-wins)
+    rules=_build_enabled_rules(),  # from CONFIG['RULES'] (runtime-toggleable)
 )
 
 sniffing = False                   # Current sniffing state
@@ -188,6 +278,15 @@ _gui_queue_lock = threading.Lock()
 
 # Visualization window reference
 _viz_window = None
+
+# Settings dialog handle (reused so rapid double-clicks lift instead of
+# stacking multiple modal windows)
+_settings_dialog = None
+
+# Whitelist manager handle (same reuse pattern: rapid double-clicks on the
+# Whitelist button must lift the open window instead of stacking a second
+# modal window on top of the first)
+_whitelist_manager = None
 
 # =============================================================================
 # Engine Callbacks
@@ -748,6 +847,7 @@ def export_pdf_report():
             ignored_ips=ignored_copy,
             filepath=filepath,
             store=attack_store,  # Include historical data from persistent store
+            rule_stats=engine.get_rule_stats(),  # Per-rule matched vs logged split
         )
         
         logger.info(f'PDF report exported: {result}')
@@ -772,13 +872,22 @@ def export_pdf_report():
 # =============================================================================
 def open_whitelist_manager():
     """Open the whitelist management window."""
+    global _whitelist_manager
+
     if not HAS_WHITELIST_MANAGER:
         messagebox.showwarning(
             'Whitelist Manager Not Available',
             'Could not load whitelist manager module.'
         )
         return
-    
+
+    # Reuse the open window (lift) instead of stacking a second modal window
+    # on rapid double-clicks; a stale handle (closed window) is replaced.
+    if _whitelist_manager is not None and _whitelist_manager.window is not None \
+            and _whitelist_manager.window.winfo_exists():
+        _whitelist_manager.window.lift()
+        return
+
     excluded_file = os.path.join(CONFIG['SCRIPT_DIR'], 'excluded_ips.txt')
     
     def on_whitelist_update():
@@ -788,13 +897,46 @@ def open_whitelist_manager():
     # Get current ignored IPs from engine
     current_ignored = engine.get_ignored_ips()
     
-    manager = WhitelistManager(
+    _whitelist_manager = WhitelistManager(
         parent=root,
         excluded_ips_set=current_ignored,
         excluded_file_path=excluded_file,
         on_update_callback=on_whitelist_update,
     )
-    manager.show()
+    _whitelist_manager.show()
+
+
+# =============================================================================
+# Settings Dialog
+# =============================================================================
+def open_settings_dialog():
+    """Open the settings dialog — writes a validated config.json."""
+    global _settings_dialog
+
+    if not HAS_SETTINGS_DIALOG:
+        messagebox.showwarning(
+            'Settings Not Available',
+            'Could not load the settings dialog module.'
+        )
+        return
+
+    # Reuse the open dialog (lift) instead of stacking a second modal window
+    if _settings_dialog is not None and _settings_dialog.window is not None \
+            and _settings_dialog.window.winfo_exists():
+        _settings_dialog.window.lift()
+        return
+
+    _settings_dialog = SettingsDialog(
+        parent=root,
+        config=CONFIG,
+        defaults=_CONFIG_DEFAULTS,  # pristine defaults for Reset to Defaults
+        config_path=os.path.join(CONFIG['SCRIPT_DIR'], 'config.json'),
+        on_apply=_reload_config,   # apply changes live after saving
+        active_profile=_PROFILE_NAME,
+        rule_types=list(_RULE_REGISTRY.keys()),  # canonical rule order
+        profile_names=discover_profiles(CONFIG['SCRIPT_DIR']),
+    )
+    _settings_dialog.show()
 
 
 # =============================================================================
@@ -814,7 +956,8 @@ def open_visualization():
     
     def get_attack_data():
         # Get thread-safe copies from engine
-        return engine.get_attackers(), engine.get_blocked_ips(), engine.get_ignored_ips()
+        return (engine.get_attackers(), engine.get_blocked_ips(),
+                engine.get_ignored_ips(), engine.get_rule_counts())
     
     _viz_window = VisualizationWindow(
         get_data_func=get_attack_data,
@@ -822,6 +965,171 @@ def open_visualization():
         refresh_interval=2000,
     )
     _viz_window.show()
+
+
+# =============================================================================
+# Rule Management (runtime toggle)
+# =============================================================================
+# Checkbox variables for the GUI rule panel; populated when the panel is
+# built in the GUI Setup section below.
+_rule_vars: Dict[str, tk.BooleanVar] = {}
+
+
+def _update_rule_count_label() -> None:
+    """Refresh the panel's enabled-rule counter.
+
+    Guarded so it is safe even if called before the GUI panel exists
+    (e.g. programmatic calls during module import).
+    """
+    label = globals().get('rules_count_label')
+    if label is not None:
+        label.config(text=f'{len(CONFIG["RULES"])}/{len(_RULE_REGISTRY)} rules active')
+
+
+def _sync_engine_rules() -> None:
+    """Rebuild the engine's active rules to match CONFIG['RULES'] (in order).
+
+    The engine lock is held during the rebuild so a concurrently running
+    sniffing thread can never observe a torn rule list.
+    """
+    with engine._lock:
+        for name in list(engine.get_rule_types()):
+            engine.remove_rule(name)
+        for rule in _build_enabled_rules():
+            engine.add_rule(rule)
+    logger.info(f'Active detection rules: {engine.get_rule_types()}')
+
+
+def _on_rule_toggle() -> None:
+    """Sync CONFIG['RULES'] and the engine with the panel's checkbox state."""
+    for name, var in _rule_vars.items():
+        if var.get():
+            if name not in CONFIG['RULES']:
+                CONFIG['RULES'].append(name)
+        elif name in CONFIG['RULES']:
+            CONFIG['RULES'].remove(name)
+
+    # Keep the persisted set in canonical priority order
+    CONFIG['RULES'] = [n for n in _RULE_REGISTRY if n in CONFIG['RULES']]
+
+    _sync_engine_rules()
+    _update_rule_count_label()
+
+
+def _reset_rules() -> None:
+    """Re-enable every built-in rule."""
+    for var in _rule_vars.values():
+        var.set(True)
+    CONFIG['RULES'] = list(_RULE_REGISTRY.keys())
+    _sync_engine_rules()
+    _update_rule_count_label()
+
+
+def _reset_rule_counters() -> None:
+    """Zero the engine's per-rule counters (clean observation window).
+
+    The counters feed the PDF report's Detection Rule Activity section;
+    resetting here means the next report covers only events from now on
+    (e.g. after a config reload changed the active rule set).
+    """
+    engine.reset_rule_counts()
+    logger.info('Per-rule event counters reset')
+    status_label.config(
+        text='Rule counters reset — next PDF report covers events from now',
+        foreground='green',
+    )
+
+
+# =============================================================================
+# Live Config Reload
+# =============================================================================
+def _resync_rule_panel() -> None:
+    """Make the rule panel checkboxes reflect CONFIG['RULES'] after a reload."""
+    enabled = set(CONFIG['RULES'])
+    for name, var in _rule_vars.items():
+        var.set(name in enabled)
+    _update_rule_count_label()
+
+
+def _reload_logging() -> None:
+    """Recreate the rotating file handler with the current log settings.
+
+    The console handler is left untouched. On failure (e.g. a locked log
+    file), the previous handler stays active and the error is logged.
+    """
+    global _log_file_handler
+    log_path = os.path.join(CONFIG['SCRIPT_DIR'], CONFIG['LOG_FILE'])
+    try:
+        new_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=CONFIG['LOG_MAX_SIZE'],
+            backupCount=CONFIG['LOG_BACKUP_COUNT'],
+            encoding='utf-8',
+        )
+        new_handler.setLevel(logging.DEBUG)
+        formatter = logging.Formatter(
+            '%(asctime)s | %(levelname)-8s | %(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S',
+        )
+        new_handler.setFormatter(formatter)
+        if _log_file_handler is not None:
+            logger.removeHandler(_log_file_handler)
+            _log_file_handler.close()
+        logger.addHandler(new_handler)
+        _log_file_handler = new_handler
+        logger.info(f'Log handler recreated: {log_path}')
+    except Exception as e:
+        logger.error(f'Failed to recreate log handler: {e}')
+
+
+def _reload_config() -> None:
+    """Re-read config files and apply changes to the running engine live.
+
+    Applies without restart: rate-limit settings, auto-block threshold and
+    toggle, the rule set (including the GUI panel), and file logging.
+    DB_PATH / CONFIG_PROFILE / SCRIPT_DIR changes require a restart and are
+    kept at their current values with a warning. Runtime rule toggles are
+    reset to whatever the config files define (a reload applies the files
+    as if starting fresh).
+    """
+    merged, warnings = resolve_config(
+        _CONFIG_DEFAULTS, CONFIG['SCRIPT_DIR'], profile=_PROFILE_NAME
+    )
+
+    # Values that cannot be applied live keep their current setting
+    for key in ('DB_PATH', 'CONFIG_PROFILE', 'SCRIPT_DIR'):
+        if CONFIG.get(key) != merged.get(key):
+            warnings.append(f'{key} changed — requires restart; keeping current value')
+            merged[key] = CONFIG[key]
+
+    CONFIG.update(merged)
+
+    # Apply to the running engine (atomic field writes, safe under the GIL)
+    engine.config.rate_limit_interval = CONFIG['RATE_LIMIT_INTERVAL']
+    engine.config.rate_limit_burst = CONFIG['RATE_LIMIT_BURST']
+    engine.config.auto_block_threshold = CONFIG['AUTO_BLOCK_THRESHOLD']
+    engine.config.auto_block_enabled = CONFIG['AUTO_BLOCK_ENABLED']
+
+    # Apply the rule set and resync the panel checkboxes
+    _sync_engine_rules()
+    _resync_rule_panel()
+
+    # Recreate the file log handler with the reloaded settings
+    _reload_logging()
+
+    # Refresh GUI indicators
+    config_label.config(
+        text=f'Auto-Block: {"ON" if CONFIG["AUTO_BLOCK_ENABLED"] else "OFF"} '
+             f'({CONFIG["AUTO_BLOCK_THRESHOLD"]} pkts)',
+    )
+    status_label.config(
+        text='Config reloaded' + (f' — {len(warnings)} warning(s)' if warnings else ' — no warnings'),
+        foreground='green',
+    )
+
+    for w in warnings:
+        logger.warning(f'Config reload: {w}')
+    logger.info('Config reloaded')
 
 
 # =============================================================================
@@ -844,7 +1152,7 @@ def update_statistics():
 # =============================================================================
 # Create main window with ttkbootstrap "superhero" theme
 root = tb.Window(themename='superhero')
-root.title('DDoS Attack Detector v2.0 — Enhanced')
+root.title('DDoS Attack Detector v2.1 — Enhanced')
 root.geometry('1200x600')
 
 # Button Frame
@@ -900,6 +1208,24 @@ refresh_button = tb.Button(
     command=refresh_log,
 )
 refresh_button.pack(side='left', padx=5)
+
+# Live Config Reload Button
+reload_config_button = tb.Button(
+    button_frame,
+    text='⟳ Reload Config',
+    bootstyle='secondary-outline',
+    command=_reload_config,
+)
+reload_config_button.pack(side='left', padx=5)
+
+# Settings Dialog Button (writes a validated config.json)
+settings_button = tb.Button(
+    button_frame,
+    text='⚙ Settings',
+    bootstyle='info-outline',
+    command=open_settings_dialog,
+)
+settings_button.pack(side='left', padx=5)
 
 # Whitelist Management Button
 whitelist_button = tb.Button(
@@ -967,6 +1293,53 @@ search_button = tb.Button(
     command=search_log,
 )
 search_button.pack(side='left', padx=5)
+
+# Rule Management Panel — list active rules and toggle them at runtime
+rule_frame = tb.Labelframe(root, text='Detection Rules', bootstyle='info')
+rule_frame.pack(pady=5, fill='x', padx=10)
+
+rule_hint = tb.Label(
+    rule_frame,
+    text='Rules:',
+    bootstyle='info',
+    font=('Arial', 9),
+)
+rule_hint.pack(side='left', padx=5)
+
+_active_rule_types = set(engine.get_rule_types())
+for _rule in extended_rules():
+    _rule_vars[_rule.attack_type] = tk.BooleanVar(value=_rule.attack_type in _active_rule_types)
+    tb.Checkbutton(
+        rule_frame,
+        text=_rule.attack_type,
+        variable=_rule_vars[_rule.attack_type],
+        command=_on_rule_toggle,
+        bootstyle='round-toggle',
+    ).pack(side='left', padx=6)
+
+reset_rules_button = tb.Button(
+    rule_frame,
+    text='↺ Reset Rules',
+    bootstyle='secondary-outline',
+    command=_reset_rules,
+)
+reset_rules_button.pack(side='left', padx=8)
+
+reset_counters_button = tb.Button(
+    rule_frame,
+    text='Reset Counters',
+    bootstyle='secondary-outline',
+    command=_reset_rule_counters,
+)
+reset_counters_button.pack(side='left', padx=8)
+
+rules_count_label = tb.Label(
+    rule_frame,
+    text=f'{len(CONFIG["RULES"])}/{len(_RULE_REGISTRY)} rules active',
+    bootstyle='info',
+    font=('Arial', 9),
+)
+rules_count_label.pack(side='right', padx=10)
 
 # Treeview (Main Data Table)
 columns = (
@@ -1047,7 +1420,7 @@ stats_label.pack(side='left', padx=10)
 # Credit Label
 credit_label = tb.Label(
     root,
-    text='(c) OllyDbg x RaGEZONE 2025 — v2.0 Enhanced',
+    text='(c) OllyDbg x RaGEZONE 2025 — v2.1 Enhanced',
     font=('Arial', 9),
 )
 credit_label.pack(side='bottom', anchor='e', padx=5, pady=2)
@@ -1055,7 +1428,7 @@ credit_label.pack(side='bottom', anchor='e', padx=5, pady=2)
 # Version Label
 version_label = tb.Label(
     root,
-    text='v2.0',
+    text='v2.1',
     font=('Arial', 9),
 )
 version_label.pack(side='bottom', anchor='e', padx=5, pady=2)
@@ -1086,11 +1459,11 @@ root.after(2000, update_statistics)
 # Main Loop
 # =============================================================================
 if __name__ == '__main__':
-    logger.info('Anti-DDoS System v2.0 started')
+    logger.info('Anti-DDoS System v2.1 started')
     root.mainloop()
     
     # Cleanup
-    logger.info('Anti-DDoS System v2.0 shutting down')
+    logger.info('Anti-DDoS System v2.1 shutting down')
     stop_sniffing()
     if _viz_window:
         _viz_window.destroy()

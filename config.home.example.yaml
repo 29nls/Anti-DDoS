@@ -1,0 +1,40 @@
+# =============================================================================
+# Anti-DDoS System v2.1 - 'Home / Office' permissive profile (YAML)
+# =============================================================================
+#
+# HOW TO USE
+#   Rename to config.home.yaml (drop the ".example") and launch with:
+#       python Anti-DDoS_enhanced.py --profile home
+#   or set "CONFIG_PROFILE": "home" in the base config file.
+#   Requires PyYAML:  pip install pyyaml
+#   Without PyYAML, rename config.home.example.json to config.home.json instead
+#   (identical keys, comment-free: JSON cannot hold comments).
+#
+#   This profile is a PARTIAL OVERRIDE on top of the base config: only the
+#   keys below change; everything else keeps its default. Every value here is
+#   validated against the schema - invalid entries fall back to the default
+#   with a logged warning.
+#
+#   Intended for home / office networks: low false positives, quiet logs,
+#   and auto-blocking OFF so a false positive can never cut off your own
+#   traffic. Review the attack table and block manually instead.
+#
+# =============================================================================
+
+# Seconds per rate-limit window per IP. Higher = quieter GUI / logs.
+RATE_LIMIT_INTERVAL: 5.0
+
+# Max events per IP per window, including the first.
+RATE_LIMIT_BURST: 2
+
+# Auto-block an IP after this many packets.
+AUTO_BLOCK_THRESHOLD: 500
+
+# Master switch for automatic IP blocking. OFF in this profile.
+AUTO_BLOCK_ENABLED: false
+
+# Max size of one log file in bytes before rotation (2 MB = 2 * 1024 * 1024).
+LOG_MAX_SIZE: 2097152
+
+# Number of rotated backup log files to keep.
+LOG_BACKUP_COUNT: 2

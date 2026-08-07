@@ -1,2 +1,18 @@
-./.freebuff/
-.freebuff/*
+# Freebuff workspace state
+.freebuff/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Runtime artifacts
+antiddos.log
+custom_settings.log
+attacks.db
+
+# Local config overrides (user-created; the *example* files are tracked)
+config.json
+config.yaml
+config.yml

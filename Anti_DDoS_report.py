@@ -5,6 +5,7 @@ Generates professional PDF reports of DDoS attack analysis.
 
 Report sections:
 - Executive Summary with key metrics
+- Detection Rule Activity (per-rule event counters)
 - Top Attackers table
 - Country Distribution
 - Port Distribution
@@ -258,7 +259,7 @@ def create_port_bar_chart(attackers, max_ports=8):
 class AttackReportGenerator:
     """Generate PDF attack reports."""
     
-    def __init__(self, attackers, blocked_ips, ignored_ips, attack_log=None, store=None):
+    def __init__(self, attackers, blocked_ips, ignored_ips, attack_log=None, store=None, rule_counts=None, rule_stats=None):
         """
         Initialize report generator.
         
@@ -268,13 +269,40 @@ class AttackReportGenerator:
             ignored_ips: set of ignored IPs
             attack_log: optional list of (timestamp, ip, type, country, port) tuples
             store: optional AttackStore for including historical data
+            rule_counts: optional flat dict of {attack_type: events matched}
+                (legacy form; treated as matched-only with no suppression
+                information when rule_stats is absent)
+            rule_stats: optional dict of {attack_type: {'matched': n,
+                'logged': m}} from the engine's per-rule split counters, so
+                the breakdown can show how much traffic rate limiting
+                suppressed per rule
         """
         self.attackers = attackers
         self.blocked_ips = blocked_ips
         self.ignored_ips = ignored_ips
         self.attack_log = attack_log or []
         self.store = store  # Optional persistent history store
+        self.rule_counts = dict(rule_counts) if rule_counts else {}
+        self.rule_stats = self._normalize_rule_stats(rule_stats, self.rule_counts)
         self.styles = get_styles()
+    
+    @staticmethod
+    def _normalize_rule_stats(rule_stats, rule_counts):
+        """Normalize rule stats into {attack_type: {'matched': n, 'logged': m}}.
+
+        Prefers the explicit matched/logged split. When only the legacy flat
+        rule_counts dict is provided, every match is treated as logged (no
+        suppression data available), so older callers keep working.
+        """
+        if rule_stats:
+            return {
+                t: {
+                    'matched': int(s.get('matched', 0)),
+                    'logged': int(s.get('logged', 0)),
+                }
+                for t, s in rule_stats.items() if isinstance(s, dict)
+            }
+        return {t: {'matched': v, 'logged': v} for t, v in rule_counts.items()}
     
     def generate(self, filepath):
         """Generate PDF report to specified filepath."""
@@ -295,7 +323,18 @@ class AttackReportGenerator:
         
         # Executive summary
         elements.extend(self._create_summary_section())
-        elements.append(Spacer(1, 10))
+        
+        # Detection rule activity (per-rule event counters). Gets its own
+        # page when there is data; when no rules fired the section is a
+        # single line, so it folds onto the summary page instead of wasting
+        # a near-blank page.
+        if self.rule_stats:
+            elements.append(PageBreak())
+            elements.extend(self._create_rule_breakdown_section())
+            elements.append(PageBreak())
+        else:
+            elements.append(Spacer(1, 20))
+            elements.extend(self._create_rule_breakdown_section())
         
         # Top attackers
         elements.extend(self._create_top_attackers_section())
@@ -340,7 +379,7 @@ class AttackReportGenerator:
         
         # Subtitle
         elements.append(Paragraph(
-            'Anti-DDoS System v2.0 — Analysis Report',
+            'Anti-DDoS System v2.1 — Analysis Report',
             self.styles['ReportSubtitle']
         ))
         
@@ -480,6 +519,66 @@ class AttackReportGenerator:
         ]))
         
         elements.append(country_table)
+        
+        return elements
+    
+    def _create_rule_breakdown_section(self):
+        """
+        Create the per-rule activity breakdown section.
+        
+        Shows two counters per rule sourced from the engine's per-rule split
+        statistics: **Matched** (every rule match, including rate-limited
+        packets; a packet is counted once, by the first matching rule) and
+        **Logged** (events that passed rate limiting and were actually
+        emitted). **Suppressed** is the difference - how much of each
+        rule's traffic rate limiting held back.
+        """
+        elements = []
+        
+        elements.append(Paragraph('Detection Rule Activity', self.styles['SectionHeader']))
+        elements.append(HRFlowable(width='100%', thickness=1, color=COLORS['warning'], spaceAfter=10))
+        
+        if not self.rule_stats:
+            elements.append(Paragraph(
+                'No detection rules fired during this session.',
+                self.styles['Normal']
+            ))
+            return elements
+        
+        total = sum(s['matched'] for s in self.rule_stats.values())
+        sorted_rules = sorted(
+            self.rule_stats.items(), key=lambda x: x[1]['matched'], reverse=True
+        )
+        
+        # Table: Rule | Matched | Logged | Suppressed
+        table_data = [['Rule', 'Matched', 'Logged', 'Suppressed']]
+        for attack_type, stats in sorted_rules:
+            matched = stats['matched']
+            logged = stats['logged']
+            suppressed = max(matched - logged, 0)
+            table_data.append([attack_type, f'{matched:,}', f'{logged:,}', f'{suppressed:,}'])
+        
+        table = Table(table_data, colWidths=[180, 90, 90, 110])
+        table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), COLORS['warning']),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8f9fa')]),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#dee2e6')),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        
+        elements.append(table)
+        elements.append(Spacer(1, 10))
+        elements.append(Paragraph(
+            '<i>Matched = every rule match (first-match-wins, including '
+            'rate-limited packets). Logged = events actually emitted after '
+            'rate limiting. Suppressed = Matched - Logged.</i>',
+            self.styles['SmallText']
+        ))
         
         return elements
     
@@ -839,7 +938,7 @@ class AttackReportGenerator:
         elements.append(Spacer(1, 30))
         elements.append(HRFlowable(width='100%', thickness=1, color=COLORS['muted'], spaceAfter=10))
         elements.append(Paragraph(
-            f'<i>Report generated by Anti-DDoS System v2.0 — {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</i>',
+            f'<i>Report generated by Anti-DDoS System v2.1 — {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</i>',
             self.styles['SmallText']
         ))
         
@@ -849,7 +948,7 @@ class AttackReportGenerator:
 # =============================================================================
 # Convenience Function
 # =============================================================================
-def generate_attack_report(attackers, blocked_ips, ignored_ips, filepath=None, store=None):
+def generate_attack_report(attackers, blocked_ips, ignored_ips, filepath=None, store=None, rule_counts=None, rule_stats=None):
     """
     Generate a PDF attack report.
     
@@ -859,6 +958,11 @@ def generate_attack_report(attackers, blocked_ips, ignored_ips, filepath=None, s
         ignored_ips: set of ignored IPs
         filepath: output file path (default: antiddos_report_YYYYMMDD_HHMMSS.pdf)
         store: optional AttackStore to include historical attack data
+        rule_counts: optional flat dict of {attack_type: events matched}
+            (legacy; superseded by rule_stats when both are given)
+        rule_stats: optional dict of {attack_type: {'matched': n, 'logged': m}}
+            from the engine's per-rule split counters (Detection Rule Activity
+            section shows Matched / Logged / Suppressed)
     
     Returns:
         Path to generated PDF file
@@ -867,7 +971,10 @@ def generate_attack_report(attackers, blocked_ips, ignored_ips, filepath=None, s
         timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
         filepath = f'antiddos_report_{timestamp}.pdf'
     
-    generator = AttackReportGenerator(attackers, blocked_ips, ignored_ips, store=store)
+    generator = AttackReportGenerator(
+        attackers, blocked_ips, ignored_ips, store=store,
+        rule_counts=rule_counts, rule_stats=rule_stats,
+    )
     return generator.generate(filepath)
 
 
@@ -885,6 +992,12 @@ if __name__ == '__main__':
     }
     test_blocked = {'192.168.1.100', '10.0.0.50'}
     test_ignored = {'103.21.244.0/22', '104.16.0.0/13'}
+    test_rule_counts = {
+        'SYN Flood': 150, 'UDP Flood': 120, 'ICMP Flood': 80,
+        'HTTP Flood': 35, 'DNS Amplification': 22,
+    }
     
-    filepath = generate_attack_report(test_attackers, test_blocked, test_ignored)
+    filepath = generate_attack_report(
+        test_attackers, test_blocked, test_ignored, rule_counts=test_rule_counts
+    )
     print(f'Report generated: {filepath}')

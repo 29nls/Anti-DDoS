@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Detection Engine Module for Anti-DDoS System v2.0
+Detection Engine Module for Anti-DDoS System v2.1
 
 This module encapsulates all DDoS detection logic, rate limiting,
 threshold-based auto-blocking, and IP validation. It has NO tkinter/GUI
@@ -168,6 +168,17 @@ class DetectionEngine:
         self._rate_limit_count: Dict[str, int] = {}
         self._total_packet_count: Dict[str, int] = {}
         
+        # Per-rule event counters: {attack_type: number of matches}. Used by
+        # the PDF report to show how many events each detection rule fired.
+        self._rule_counts: Dict[str, int] = {}
+        
+        # Per-rule LOGGED-event counters: {attack_type: number of events that
+        # passed rate limiting (and auto-block) and were actually emitted as
+        # attack events. The difference vs _rule_counts is the amount of each
+        # rule's traffic suppressed by rate limiting (plus auto-blocked
+        # packets, which are also never logged as events).
+        self._rule_logged_counts: Dict[str, int] = {}
+        
         # Event callbacks (set by caller)
         self.on_attack: Optional[Callable[[AttackEvent], None]] = None
         self.on_auto_block: Optional[Callable[[str], None]] = None
@@ -214,6 +225,11 @@ class DetectionEngine:
             for rule in rules:
                 try:
                     if rule.matches(packet):
+                        # Count the rule fire. Counts EVERY match, including
+                        # rate-limited packets; each packet is counted once,
+                        # by the first matching rule (first-match-wins).
+                        with self._lock:
+                            self._rule_counts[rule.attack_type] = self._rule_counts.get(rule.attack_type, 0) + 1
                         port = rule.get_port(packet)
                         self._handle_attack(src_ip, rule.attack_type, port, packet)
                         break
@@ -480,6 +496,66 @@ class DetectionEngine:
                 'ignored_count': len(self._ignored_ips),
             }
     
+    def get_rule_counts(self) -> Dict[str, int]:
+        """
+        Get a copy of the per-rule MATCH counters.
+        
+        Each entry maps an attack type (e.g. 'SYN Flood') to the number of
+        packets that rule matched since the engine started. Counts include
+        rate-limited events; every packet is counted once, by the first
+        matching rule. Rules removed mid-session keep their historical count.
+        
+        Returns:
+            Dictionary of {attack_type: matches} (a copy, not a reference).
+        """
+        with self._lock:
+            return dict(self._rule_counts)
+    
+    def get_rule_stats(self) -> Dict[str, Dict[str, int]]:
+        """
+        Get per-rule split statistics: matched vs logged.
+        
+        For each rule that fired, returns both counters so callers (e.g. the
+        PDF report's Detection Rule Activity section) can show how much of
+        the rule's traffic was suppressed by rate limiting:
+        
+        - 'matched': every packet the rule matched (including rate-limited
+          and auto-blocked packets), identical to get_rule_counts().
+        - 'logged': events that passed rate limiting (and auto-block) and
+          were actually emitted/logged as attack events.
+        
+        The difference matched - logged is the amount suppressed by rate
+        limiting (plus any packets that hit the auto-block threshold and
+        were therefore not logged as individual events).
+        
+        Returns:
+            {attack_type: {'matched': n, 'logged': m}} (a copy).
+        """
+        with self._lock:
+            matched = dict(self._rule_counts)
+            logged = dict(self._rule_logged_counts)
+        
+        all_types = set(matched) | set(logged)
+        return {
+            t: {'matched': matched.get(t, 0), 'logged': logged.get(t, 0)}
+            for t in all_types
+        }
+    
+    def reset_rule_counts(self) -> None:
+        """
+        Reset all per-rule event counters (matched and logged) to zero.
+        
+        Lets callers start a clean observation window (e.g. after a config
+        reload, or before an incident investigation) so the PDF report's
+        Detection Rule Activity section reflects only events that happen
+        after the reset. Thread-safe: both counters are cleared under the
+        engine lock, so a concurrently running sniffing thread can never
+        observe a partially-cleared dict.
+        """
+        with self._lock:
+            self._rule_counts.clear()
+            self._rule_logged_counts.clear()
+    
     def cleanup_old_entries(self, max_age_seconds: Optional[int] = None) -> int:
         """
         Remove old entries from rate limiting dicts.
@@ -551,6 +627,12 @@ class DetectionEngine:
             if self.on_auto_block:
                 self.on_auto_block(ip)
             return
+        
+        # This event passed rate limiting (and auto-block): it will actually
+        # be logged/emitted, so count it as a logged event for the rule.
+        with self._lock:
+            self._rule_logged_counts[attack_type] = \
+                self._rule_logged_counts.get(attack_type, 0) + 1
         
         # Build attack record
         timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')

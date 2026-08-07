@@ -49,3 +49,62 @@ jobs:
         flags: unittests
         name: codecov-umbrella
         fail_ci_if_error: false
+
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        # Full history so the diff check can compare against the base SHA
+        fetch-depth: 0
+
+    - name: Check changelog compliance
+      env:    # PRs: the PR's base; pushes: the previous commit (all-zeros on the
+    # first push, which ci/check_changelog.py treats as static-check only).
+    # Runs on every push (incl. merges to main) and every PR: fails the
+    # build if release headers are out of newest-first order, undated, or
+    # malformed, or if user-visible work merged without an [Unreleased] entry.
+    CHANGELOG_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: python ci/check_changelog.py
+
+  version-sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+
+    # PRs must not introduce badge drift: fail the build if the README
+    # Version/Changelog badges disagree with the top CHANGELOG release.
+    - name: Check README badges match changelog (PR gate)
+      if: github.event_name == 'pull_request'
+      run: python ci/sync_version.py --check
+
+    # Main pushes: auto-sync the badges to the changelog's top release and
+    # push the fix back. [skip ci] prevents the bot commit from re-triggering.
+    - name: Sync README badges to changelog (main push)
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      id: sync
+      run: |
+        python ci/sync_version.py
+        if git diff --exit-code --quiet README.md; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Commit and push badge sync
+      if: >
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' &&
+        steps.sync.outputs.changed == 'true'
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        VERSION=$(python ci/sync_version.py --print-version)
+        git add README.md
+        git commit -m "chore: sync README version badges to v${VERSION} [skip ci]"
+        # Rebase onto anything that landed between checkout and our commit
+        # so a concurrent human push cannot fail our push non-fast-forward.
+        git pull --rebase
+        git push

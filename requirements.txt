@@ -1,4 +1,4 @@
-# Anti-DDoS System v2.0 - Dependencies
+# Anti-DDoS System v2.1 - Dependencies
 
 # Core dependencies (required)
 scapy>=2.5.0

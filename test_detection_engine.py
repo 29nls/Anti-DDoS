@@ -32,6 +32,7 @@ from detection_rules import (
     HttpFloodRule,
     DnsAmplificationRule,
     SlowlorisRule,
+    NtpAmplificationRule,
     default_rules,
     extended_rules,
 )
@@ -1217,9 +1218,12 @@ class TestExtendedRules:
     # -- Coexistence with original rules (priority order) --------------------
 
     def test_extended_rules_priority_order(self):
-        """Extended set should preserve SYN > UDP > ICMP and add HTTP/DNS/Slowloris."""
+        """Extended set should preserve SYN > UDP > ICMP and add the newer rules."""
         types = [r.attack_type for r in extended_rules()]
-        assert types == ['SYN Flood', 'Slowloris', 'HTTP Flood', 'DNS Amplification', 'UDP Flood', 'ICMP Flood']
+        assert types == [
+            'SYN Flood', 'Slowloris', 'HTTP Flood', 'DNS Amplification',
+            'NTP Amplification', 'UDP Flood', 'ICMP Flood',
+        ]
 
     def test_default_rules_unchanged(self):
         """default_rules() must stay the original three (backward compatible)."""
@@ -1444,6 +1448,91 @@ class TestSlowlorisRule:
 
 
 # =============================================================================
+# 14. NTP Amplification Rule
+# =============================================================================
+
+class TestNtpAmplificationRule:
+    """Test the NTP reflection/amplification detection rule."""
+
+    def test_fires_on_udp_123(self):
+        """UDP packets to port 123 should match."""
+        rule = NtpAmplificationRule()
+        pkt = make_udp_packet('1.1.1.1', 123)
+        assert rule.matches(pkt) is True
+        assert rule.get_port(pkt) == 123
+
+    def test_default_ports(self):
+        """Default amplifier port list is (123,)."""
+        assert NtpAmplificationRule().ports == (123,)
+
+    def test_not_on_other_udp_ports(self):
+        """UDP to non-amplifier ports should not match."""
+        rule = NtpAmplificationRule()
+        assert rule.matches(make_udp_packet('1.1.1.1', 53)) is False
+        assert rule.matches(make_udp_packet('1.1.1.1', 5353)) is False
+        assert rule.matches(make_udp_packet('1.1.1.1', 12345)) is False
+
+    def test_not_on_tcp(self):
+        """TCP packets (even to port 123) should not match."""
+        rule = NtpAmplificationRule()
+        assert rule.matches(make_tcp_syn_packet('1.1.1.1', 123)) is False
+
+    def test_not_on_icmp(self):
+        """ICMP packets should not match."""
+        rule = NtpAmplificationRule()
+        assert rule.matches(make_icmp_packet('1.1.1.1')) is False
+
+    def test_custom_amplifier_ports(self):
+        """A custom amplifier port list should be honored per instance."""
+        rule = NtpAmplificationRule(ports=(123, 1900, 11211))
+        assert rule.matches(make_udp_packet('1.1.1.1', 1900)) is True
+        assert rule.matches(make_udp_packet('1.1.1.1', 11211)) is True
+        assert rule.matches(make_udp_packet('1.1.1.1', 53)) is False
+        # The default instance does not include the extra ports
+        assert NtpAmplificationRule().matches(make_udp_packet('1.1.1.1', 1900)) is False
+
+    def test_empty_port_list_matches_nothing(self):
+        """An empty amplifier port list matches no packets."""
+        rule = NtpAmplificationRule(ports=())
+        assert rule.matches(make_udp_packet('1.1.1.1', 123)) is False
+
+    def test_registered_in_extended_set(self):
+        """NTP must be registered before generic UDP in the extended set."""
+        types = [r.attack_type for r in extended_rules()]
+        assert 'NTP Amplification' in types
+        assert types.index('DNS Amplification') < types.index('NTP Amplification') < types.index('UDP Flood')
+
+    def test_engine_ntp_wins_over_udp(self, engine):
+        """UDP to port 123 should fire NTP Amplification, not UDP Flood."""
+        engine._rules = extended_rules()
+        attacks = []
+        engine.on_attack = lambda e: attacks.append(e)
+
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('192.168.1.100', 123))
+
+        assert len(attacks) == 1
+        assert attacks[0].attack_type == 'NTP Amplification'
+        assert attacks[0].port == 123
+
+    def test_engine_generic_udp_still_fires(self, engine):
+        """UDP to a non-amplifier port should still fire UDP Flood."""
+        engine._rules = extended_rules()
+        attacks = []
+        engine.on_attack = lambda e: attacks.append(e)
+
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('192.168.1.101', 9999))
+
+        assert len(attacks) == 1
+        assert attacks[0].attack_type == 'UDP Flood'
+
+
+# =============================================================================
 # Integration Tests
 # =============================================================================
 
@@ -1498,6 +1587,259 @@ class TestIntegration:
 
         # Verify close was called (geoip_db should be None)
         assert eng._geoip_db is None
+
+
+# =============================================================================
+# 15. Rule Event Counters (PDF report per-rule breakdown)
+# =============================================================================
+
+class TestRuleCounters:
+    """Test the per-rule event counters used by the PDF report."""
+
+    def test_empty_initially(self, engine):
+        """No packets analyzed -> no counters."""
+        assert engine.get_rule_counts() == {}
+
+    def test_counter_increments_per_match(self, engine):
+        """Each matching rule should be counted once per packet."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True), \
+             patch.object(_de_module, 'ICMP', _RULE_ICMP, create=True):
+            engine.analyze_packet(make_tcp_syn_packet('192.168.1.1', 80))
+            engine.analyze_packet(make_udp_packet('192.168.1.2', 53))
+            engine.analyze_packet(make_icmp_packet('192.168.1.3'))
+
+        counts = engine.get_rule_counts()
+        assert counts == {'SYN Flood': 1, 'DNS Amplification': 1, 'ICMP Flood': 1}
+
+    def test_counter_accumulates_across_packets(self, engine):
+        """Repeated matching packets accumulate on the same rule."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            for _ in range(3):
+                engine.analyze_packet(make_udp_packet('10.0.0.1', 123))
+
+        assert engine.get_rule_counts()['NTP Amplification'] == 3
+
+    def test_rate_limited_events_still_counted(self, engine):
+        """Counters include rate-limited events (every rule match counts)."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True):
+            # Burst of 1: first opens the window, the next 9 are rate-limited,
+            # but all 10 must still be counted.
+            for _ in range(10):
+                engine.analyze_packet(make_tcp_syn_packet('10.0.0.1', 80))
+
+        assert engine.get_rule_counts()['SYN Flood'] == 10
+
+    def test_rule_stats_split_matched_vs_logged(self, engine):
+        """Only rate-limit-passing events count as logged; all count as matched."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True):
+            # Burst of 1: first SYN opens the window and IS logged; the next
+            # 9 are rate-limited, so they count as matched but NOT logged.
+            for _ in range(10):
+                engine.analyze_packet(make_tcp_syn_packet('10.0.0.1', 80))
+
+        stats = engine.get_rule_stats()
+        assert stats['SYN Flood'] == {'matched': 10, 'logged': 1}
+
+    def test_rule_stats_merge_matched_and_logged(self, engine):
+        """Rules with zero logged events still appear with matched>0."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            # Two different IPs: each opens its own window, so both log.
+            engine.analyze_packet(make_udp_packet('10.0.0.1', 53))
+            engine.analyze_packet(make_udp_packet('10.0.0.2', 53))
+            # 10.0.0.1 floods within its window: matched but not logged.
+            for _ in range(5):
+                engine.analyze_packet(make_udp_packet('10.0.0.1', 53))
+
+        stats = engine.get_rule_stats()
+        assert stats['DNS Amplification']['matched'] == 7
+        assert stats['DNS Amplification']['logged'] == 2
+        assert stats['DNS Amplification']['matched'] - stats['DNS Amplification']['logged'] == 5
+
+    def test_rule_stats_returns_copy(self, engine):
+        """Mutating the returned stats dict must not affect the engine."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('1.1.1.1', 53))
+
+        stats = engine.get_rule_stats()
+        stats['Fake Rule'] = {'matched': 999, 'logged': 999}
+        stats['DNS Amplification']['matched'] = 999
+        assert 'Fake Rule' not in engine.get_rule_stats()
+        assert engine.get_rule_stats()['DNS Amplification']['matched'] == 1
+
+    def test_reset_clears_matched_and_logged(self, engine):
+        """reset_rule_counts() zeroes both halves of the split."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True):
+            for _ in range(5):
+                engine.analyze_packet(make_tcp_syn_packet('10.0.0.1', 80))
+
+        assert engine.get_rule_stats()['SYN Flood']['logged'] == 1
+        engine.reset_rule_counts()
+        assert engine.get_rule_stats() == {}
+
+    def test_first_match_counts_once(self, engine):
+        """A packet matching several rules counts only for the first."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True):
+            # SYN to port 80 matches SynFloodRule and HttpFloodRule; only
+            # the first (SYN Flood) may be counted.
+            engine.analyze_packet(make_tcp_syn_packet('192.168.1.100', 80))
+
+        counts = engine.get_rule_counts()
+        assert counts.get('SYN Flood') == 1
+        assert counts.get('HTTP Flood', 0) == 0
+
+    def test_ignored_ips_not_counted(self, engine):
+        """Packets from ignored/blocked IPs never reach the rules."""
+        engine.add_ignored_ip('10.0.0.0/8')
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('10.1.2.3', 53))
+
+        assert engine.get_rule_counts() == {}
+
+    def test_get_rule_counts_returns_copy(self, engine):
+        """Mutating the returned dict must not affect the engine."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('1.1.1.1', 53))
+
+        counts = engine.get_rule_counts()
+        counts['Fake Rule'] = 999
+        assert 'Fake Rule' not in engine.get_rule_counts()
+        assert engine.get_rule_counts()['DNS Amplification'] == 1
+
+    def test_reset_clears_all_counters(self, engine):
+        """reset_rule_counts() zeroes every accumulated counter."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True), \
+             patch.object(_de_module, 'TCP', _RULE_TCP, create=True):
+            engine.analyze_packet(make_tcp_syn_packet('10.0.0.1', 80))
+            engine.analyze_packet(make_udp_packet('10.0.0.1', 53))
+
+        assert engine.get_rule_counts() == {'SYN Flood': 1, 'DNS Amplification': 1}
+
+        engine.reset_rule_counts()
+        assert engine.get_rule_counts() == {}
+
+    def test_reset_starts_clean_observation_window(self, engine):
+        """After a reset, only new matches are counted (fresh window)."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('10.0.0.1', 53))
+            engine.reset_rule_counts()
+            engine.analyze_packet(make_udp_packet('10.0.0.2', 53))
+
+        counts = engine.get_rule_counts()
+        assert counts == {'DNS Amplification': 1}
+
+    def test_reset_is_thread_safe(self, engine):
+        """Resetting while analyzing must not crash or corrupt state."""
+        engine._rules = extended_rules()
+        errors = []
+
+        def hammer():
+            try:
+                for _ in range(100):
+                    engine.reset_rule_counts()
+            except Exception as e:  # pragma: no cover - failure path
+                errors.append(e)
+
+        t = threading.Thread(target=hammer)
+        t.start()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            for _ in range(100):
+                engine.analyze_packet(make_udp_packet('10.0.0.1', 53))
+        t.join()
+
+        assert errors == []
+        # Dict is either empty or fully populated — never partially cleared,
+        # and each entry, if present, is a valid non-negative count.
+        counts = engine.get_rule_counts()
+        assert set(counts.keys()) <= {'DNS Amplification'}
+        assert all(v >= 0 for v in counts.values())
+
+    def test_counters_survive_rule_removal(self, engine):
+        """A removed rule keeps its historical count; no new counts accrue."""
+        engine._rules = extended_rules()
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            engine.analyze_packet(make_udp_packet('1.1.1.1', 123))
+
+        engine.remove_rule('NTP Amplification')
+        assert engine.get_rule_counts()['NTP Amplification'] == 1
+
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            # Port 123 no longer NTP-mapped: falls through to generic UDP
+            engine.analyze_packet(make_udp_packet('1.1.1.2', 123))
+
+        counts = engine.get_rule_counts()
+        assert counts['UDP Flood'] == 1
+        assert counts['NTP Amplification'] == 1  # unchanged
+
+    def test_concurrent_analyze_no_counter_corruption(self, engine):
+        """Concurrent analyze_packet calls must not corrupt counters."""
+        engine._rules = extended_rules()
+        errors = []
+
+        def analyze():
+            try:
+                for _ in range(50):
+                    engine.analyze_packet(make_udp_packet('1.1.1.1', 53))
+            except Exception as e:  # pragma: no cover
+                errors.append(e)
+
+        # Patch the scapy layer classes ONCE around the whole test. Patching is
+        # module-global state: opening a patch context inside each worker thread
+        # restores the original (e.g. HAS_SCAPY=False without scapy installed)
+        # the moment the first thread exits, silently dropping packets in the
+        # others and corrupting the counter total.
+        with patch.object(_de_module, 'HAS_SCAPY', True, create=True), \
+             patch.object(_de_module, 'IP', _RULE_IP, create=True), \
+             patch.object(_de_module, 'UDP', _RULE_UDP, create=True):
+            threads = [threading.Thread(target=analyze) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        assert len(errors) == 0
+        assert engine.get_rule_counts()['DNS Amplification'] == 200
 
 
 # =============================================================================

@@ -1,0 +1,89 @@
+# =============================================================================
+# Anti-DDoS System v2.1 - example external configuration (YAML)
+# =============================================================================
+#
+# HOW TO USE
+#   Rename this file to config.yaml and place it next to Anti-DDoS_enhanced.py.
+#   The app loads it automatically at startup and validates every value.
+#   Requires PyYAML:  pip install pyyaml
+#   Without PyYAML the app reads config.json instead - see config.example.json
+#   (identical keys, comment-free: JSON cannot hold comments).
+#
+#   Config files are PARTIAL OVERRIDES: every key is optional and any key you
+#   omit keeps its built-in default. Values that fail validation fall back to
+#   the default with a logged warning - a broken file never crashes startup.
+#
+#   A per-environment profile can be applied on top of this file
+#   (see CONFIG_PROFILE at the bottom).
+#
+# =============================================================================
+# RATE LIMITING - how aggressively repeated attacks are logged per IP.
+# =============================================================================
+
+# Seconds per rate-limit window per IP. Lower = more responsive GUI updates;
+# higher = less log noise during a flood. Positive number.
+RATE_LIMIT_INTERVAL: 1.0
+
+# Max events per IP per window, including the first. Positive integer.
+RATE_LIMIT_BURST: 1
+
+# =============================================================================
+# THRESHOLD-BASED AUTO-BLOCKING
+# =============================================================================
+
+# Auto-block an IP after this many packets. Positive integer.
+AUTO_BLOCK_THRESHOLD: 100
+
+# Master switch for automatic IP blocking. Boolean (true/false).
+AUTO_BLOCK_ENABLED: true
+
+# =============================================================================
+# FILE LOGGING (rotating)
+# =============================================================================
+
+# Log file name, created next to the application. Non-empty string.
+LOG_FILE: antiddos.log
+
+# Max size of one log file in bytes before rotation (5 MB = 5 * 1024 * 1024).
+# Positive integer.
+LOG_MAX_SIZE: 5242880
+
+# Number of rotated backup log files to keep. Non-negative integer.
+LOG_BACKUP_COUNT: 3
+
+# =============================================================================
+# PERSISTENT ATTACK HISTORY (SQLite)
+# =============================================================================
+
+# Database file for attack history; created automatically on first run.
+# Non-empty string. Relocating this key only takes effect after a restart.
+DB_PATH: attacks.db
+
+# =============================================================================
+# ACTIVE DETECTION RULES (plugin engine)
+# =============================================================================
+# List of attack-type names to enable, in canonical priority order
+# (first match wins: SYN > Slowloris > HTTP > DNS > NTP > UDP > ICMP).
+# Unknown names are skipped with a warning; duplicates collapse. An empty
+# list disables all detection. Rules can also be toggled at runtime in the
+# GUI (Detection Rules panel) - but a reload or restart reapplies this file.
+RULES:
+  - SYN Flood
+  - Slowloris
+  - HTTP Flood
+  - DNS Amplification
+  - NTP Amplification
+  - UDP Flood
+  - ICMP Flood
+
+# =============================================================================
+# PER-ENVIRONMENT PROFILES
+# =============================================================================
+# Optional profile name (e.g. 'home', 'server' or 'forensic'): the app then
+# loads config.<name>.json / config.<name>.yaml on top of this file, and
+# profile values win conflicts. Ready-to-copy examples ship as
+# config.home/server/forensic.example.{json,yaml} (rename to activate). The
+# --profile CLI flag overrides this key at launch. Empty string = no profile.
+# Letters, digits, '_' and '-' only - a hostile name is rejected before
+# touching the filesystem.
+CONFIG_PROFILE: ""

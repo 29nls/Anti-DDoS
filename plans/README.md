@@ -1,4 +1,4 @@
-# Anti-DDoS System v2.0 — Improvement Plans
+# Anti-DDoS System v2.1 — Improvement Plans
 
 **Audit Date:** August 6, 2026  
 **Commit:** `1329e5a`  

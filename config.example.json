@@ -6,5 +6,15 @@
   "LOG_FILE": "antiddos.log",
   "LOG_MAX_SIZE": 5242880,
   "LOG_BACKUP_COUNT": 3,
-  "DB_PATH": "attacks.db"
+  "DB_PATH": "attacks.db",
+  "RULES": [
+    "SYN Flood",
+    "Slowloris",
+    "HTTP Flood",
+    "DNS Amplification",
+    "NTP Amplification",
+    "UDP Flood",
+    "ICMP Flood"
+  ],
+  "CONFIG_PROFILE": ""
 }

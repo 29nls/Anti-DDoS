@@ -53,6 +53,10 @@ class WhitelistManager:
         self.window.geometry('650x550')
         self.window.transient(self.parent)
         self.window.grab_set()
+        # Route the window-manager close (X button) through _on_close so the
+        # grab is released and the window reference is nulled - keeps the
+        # app-level handle (_whitelist_manager) from holding a dead widget.
+        self.window.protocol('WM_DELETE_WINDOW', self._on_close)
         
         # Main frame
         main_frame = tk.Frame(self.window, padx=16, pady=16)

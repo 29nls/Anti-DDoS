@@ -8,11 +8,17 @@ Charts included:
 - Attacks by Country (pie chart)
 - Attacks by Port (vertical bar)
 - Attack Timeline (line chart with trend)
+- Detection Rule Activity (horizontal bar of per-rule counters)
 
 Usage:
     from Anti-DDoS_visualization import VisualizationWindow
     viz = VisualizationWindow(attackers_data, get_lock)
     viz.show()
+
+Data contract for get_data_func: it may return a 3-tuple
+(attackers, blocked, ignored) or a 4-tuple (attackers, blocked, ignored,
+rule_counts) where rule_counts is a {attack_type: matches} dict. When the
+4th element is absent, the rule chart simply stays empty.
 """
 
 import tkinter as tk
@@ -82,7 +88,9 @@ class VisualizationWindow:
         Initialize visualization window.
         
         Args:
-            get_data_func: Callable that returns (attackers_dict, blocked_set, ignored_set)
+            get_data_func: Callable that returns a 3-tuple
+                (attackers_dict, blocked_set, ignored_set) or a 4-tuple with
+                rule_counts as the final element ({attack_type: matches}).
             lock: threading.Lock for thread-safe data access
             refresh_interval: Milliseconds between chart updates
         """
@@ -110,7 +118,7 @@ class VisualizationWindow:
         """Create the visualization window with charts."""
         self.window = tb.Toplevel(themename='superhero')
         self.window.title('DDoS Attack Visualization — Real-Time Charts')
-        self.window.geometry('1200x800')
+        self.window.geometry('1200x900')
         self.window.protocol('WM_DELETE_WINDOW', self._on_close)
         
         # Main frame
@@ -167,6 +175,7 @@ class VisualizationWindow:
         # Configure grid weights for equal sizing
         chart_frame.grid_rowconfigure(0, weight=1)
         chart_frame.grid_rowconfigure(1, weight=1)
+        chart_frame.grid_rowconfigure(2, weight=1)
         chart_frame.grid_columnconfigure(0, weight=1)
         chart_frame.grid_columnconfigure(1, weight=1)
         
@@ -197,6 +206,13 @@ class VisualizationWindow:
         canvas4 = FigureCanvasTkAgg(self.fig4, master=chart_frame)
         canvas4.get_tk_widget().grid(row=1, column=1, padx=4, pady=4, sticky='nsew')
         self._style_axes(self.ax4, 'Attack Timeline')
+        
+        # Chart 5: Detection Rule Activity (full-width row)
+        self.fig5, self.ax5 = plt.subplots(figsize=(11.5, 2.6))
+        self.fig5.set_facecolor(COLORS['bg'])
+        canvas5 = FigureCanvasTkAgg(self.fig5, master=chart_frame)
+        canvas5.get_tk_widget().grid(row=2, column=0, columnspan=2, padx=4, pady=4, sticky='nsew')
+        self._style_axes(self.ax5, 'Detection Rule Activity')
         
         # Status bar
         status_frame = tk.Frame(main_frame, bg=COLORS['panel'], height=30)
@@ -229,7 +245,15 @@ class VisualizationWindow:
     def _update_charts(self):
         """Update all charts with current data."""
         try:
-            attackers, blocked, ignored = self._get_attack_data()
+            data = self._get_attack_data()
+            # Backward compatible with the 3-tuple contract: the 4th element
+            # (rule_counts) is optional and defaults to empty.
+            attackers, blocked, ignored = data[0], data[1], data[2]
+            rule_counts = data[3] if len(data) > 3 else {}
+            
+            # Rule activity chart renders even with zero attacks so a fresh
+            # observation window still shows the (empty) rule layout.
+            self._update_rule_chart(rule_counts)
             
             if not attackers:
                 self.status_label.config(text='No attacks detected yet. Waiting for data...')
@@ -272,25 +296,43 @@ class VisualizationWindow:
             self.fig1.tight_layout()
             return
         
-        ips = [ip for ip, _ in sorted_ips]
-        counts = [d['count'] for _, d in sorted_ips]
-        colors = [COLORS['bar_colors'][i % len(COLORS['bar_colors'])] for i in range(len(ips))]
+        self._render_hbar(self.ax1, self.fig1,
+                          [ip for ip, _ in sorted_ips],
+                          [d['count'] for _, d in sorted_ips],
+                          xlabel='Attack Count', fontfamily='monospace')
+    
+    def _render_hbar(self, ax, fig, labels, counts, xlabel, fontfamily=None):
+        """Render a styled horizontal bar chart (shared by top-IPs and rule charts).
+
+        Bars are drawn in the given order (most-active first), with count
+        labels at the end of each bar, rotated-free y tick labels, an
+        inverted y axis (largest on top) and a light x grid.
+
+        Args:
+            ax: matplotlib axes to draw on (already cleared/styled).
+            fig: the owning figure (for tight_layout/draw).
+            labels: y tick labels (one per bar).
+            counts: bar lengths.
+            xlabel: x axis label.
+            fontfamily: optional font family for the y tick labels.
+        """
+        colors = [COLORS['bar_colors'][i % len(COLORS['bar_colors'])] for i in range(len(labels))]
         
-        bars = self.ax1.barh(range(len(ips)), counts, color=colors, height=0.6, edgecolor='none')
+        bars = ax.barh(range(len(labels)), counts, color=colors, height=0.6, edgecolor='none')
         
         # Add count labels on bars
         for bar, count in zip(bars, counts):
-            self.ax1.text(bar.get_width() + max(counts) * 0.02, bar.get_y() + bar.get_height() / 2,
-                         f'{count}', va='center', fontsize=9, color=COLORS['text'], fontweight='bold')
+            ax.text(bar.get_width() + max(counts) * 0.02, bar.get_y() + bar.get_height() / 2,
+                    f'{count}', va='center', fontsize=9, color=COLORS['text'], fontweight='bold')
         
-        self.ax1.set_yticks(range(len(ips)))
-        self.ax1.set_yticklabels(ips, fontsize=8, fontfamily='monospace')
-        self.ax1.set_xlabel('Attack Count', fontsize=9)
-        self.ax1.invert_yaxis()
-        self.ax1.grid(True, axis='x', alpha=0.2, color=COLORS['grid'])
+        ax.set_yticks(range(len(labels)))
+        ax.set_yticklabels(labels, fontsize=8, fontfamily=fontfamily)
+        ax.set_xlabel(xlabel, fontsize=9)
+        ax.invert_yaxis()
+        ax.grid(True, axis='x', alpha=0.2, color=COLORS['grid'])
         
-        self.fig1.tight_layout()
-        self.fig1.canvas.draw_idle()
+        fig.tight_layout()
+        fig.canvas.draw_idle()
     
     def _update_country_chart(self, attackers):
         """Update attacks by country pie chart."""
@@ -435,6 +477,34 @@ class VisualizationWindow:
         
         self.fig4.tight_layout()
         self.fig4.canvas.draw_idle()
+    
+    def _update_rule_chart(self, rule_counts):
+        """Update detection rule activity horizontal bar chart.
+
+        Each bar is one detection rule (attack type); bar length is the
+        number of packets that rule matched. Rules are sorted most-active
+        first so the busiest detection path is always at the top.
+
+        Args:
+            rule_counts: {attack_type: matches} dict (may be empty).
+        """
+        self.ax5.clear()
+        self._style_axes(self.ax5, 'Detection Rule Activity')
+        
+        if not rule_counts:
+            self.ax5.text(0.5, 0.5, 'No data', ha='center', va='center',
+                         transform=self.ax5.transAxes, color=COLORS['text_muted'])
+            self.fig5.tight_layout()
+            self.fig5.canvas.draw_idle()
+            return
+        
+        # Sort by count descending; keep every rule with a count
+        sorted_rules = sorted(rule_counts.items(), key=lambda x: x[1], reverse=True)
+        
+        self._render_hbar(self.ax5, self.fig5,
+                          [r for r, _ in sorted_rules],
+                          [c for _, c in sorted_rules],
+                          xlabel='Rule Matches')
     
     def _schedule_refresh(self):
         """Schedule next chart refresh."""

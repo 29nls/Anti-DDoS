@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Attack Storage Module for Anti-DDoS System v2.0
+Attack Storage Module for Anti-DDoS System v2.1
 
 Persistent SQLite storage for attack history. GUI-free and independently
 testable, consistent with detection_engine.py design.
