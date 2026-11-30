@@ -119,6 +119,7 @@ ship unlogged.
 - Rate-limiting tests must account for the fixture config (`rate_limit_interval=0.1`): either `time.sleep(0.15)` between calls or manipulate `_last_log_time` directly
 - Auto-block threshold semantics: `_total_packet_count` starts at 0 on first packet, so reaching `auto_block_threshold=5` takes 6 `_is_rate_limited()` calls
 - Do not rely on scapy being installed in tests — mock packets (`MockPacket`) or call engine internals directly
+- `antiddos_cli.py` (headless mode) has no unit tests; smoke-test it with `--check`, `--stats`, and a short `--duration 10 --iface eth0 --bpf tcp` live run (expect no `Logging error` lines)
 
 ## Boundaries
 

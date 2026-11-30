@@ -261,6 +261,16 @@ of every function, documented in
 
 ## [Unreleased]
 
+### Added
+
+- **Headless CLI mode** (`antiddos_cli.py`) — runs the GUI-free detection core
+  (DetectionEngine + extended rules + AttackStore + config_loader) from a
+  terminal, so the system works on Linux servers where tkinter is unavailable.
+  Flags: `--iface`, `--bpf`, `--duration`, `--replay <pcap>`, `--check`,
+  `--stats`, `--block-cmd`, `--profile`, `--quiet`. Auto-blocks persist to the
+  database and `blocked_ips.txt`; the host firewall is touched only through
+  `--block-cmd` (e.g. `ufw insert 1 deny from {ip}`).
+
 ### Changed
 
 - **Version pins swept to v2.1** — 14 stale v2.0-as-current references updated
