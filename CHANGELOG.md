@@ -261,6 +261,15 @@ of every function, documented in
 
 ## [Unreleased]
 
+### Fixed
+
+- **SQL limit binding** — `AttackStore._time_range_clause()` returns `[]`, and
+  `get_top_attackers()` bound `str(limit)` as the only parameter, so `LIMIT ?`
+  was a **bound** parameter (affinity applied) rather than interpolated text.
+  The comment claimed otherwise and a float/string `limit` raised
+  `sqlite3.ProgrammingError: datatype mismatch`. Comment corrected to describe
+  the real behaviour; tests now pin int, float and numeric-string limits.
+
 ### Added
 
 - **Headless CLI mode** (`antiddos_cli.py`) — runs the GUI-free detection core

@@ -126,6 +126,19 @@ class TestQueries:
         assert len(top) == 2
         assert top[0]['ip'] == '192.168.1.100'
 
+    def test_get_top_attackers_limit_accepts_float(self, store):
+        """A float limit must not raise sqlite3 datatype mismatch."""
+        _seed_mixed(store)
+        top = store.get_top_attackers(limit=2.0)  # type: ignore[arg-type]
+        assert len(top) == 2
+        assert top[0]['ip'] == '192.168.1.100'
+
+    def test_get_top_attackers_limit_accepts_numeric_string(self, store):
+        """A config file may deliver limit as a string."""
+        _seed_mixed(store)
+        top = store.get_top_attackers(limit='1')  # type: ignore[arg-type]
+        assert len(top) == 1
+
     def test_get_top_attackers_includes_detail(self, store):
         _seed(store, ip='192.168.1.100', attack_type='SYN Flood',
               country='China', count=2)

@@ -194,6 +194,9 @@ class AttackStore:
             ORDER BY count DESC
             LIMIT ?
         """
+        # LIMIT is bound as text because sqlite3 rejects float parameters
+        # (e.g. limit=2.0) with "datatype mismatch". Bound parameters get
+        # affinity applied, so an int limit binds as INTEGER and still works.
         rows = self._rows(query, params + [str(limit)])
         result = []
         for row in rows:
