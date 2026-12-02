@@ -263,6 +263,15 @@ of every function, documented in
 
 ### Fixed
 
+- **Self-blocking captures** (`antiddos_cli.py`) — live capture now uses an
+  inbound-only BPF filter (`dst host <local addresses>` plus scapy's
+  `not ether src/dst <mac>` on Ethernet NICs). The engine treats every sniffed
+  packet as a potential attack and the CLI auto-blocks per source IP, so on a
+  forwarding host outbound traffic leaving with a local non-MAC source address
+  was recorded as an attack by the host against itself — with `--block-cmd`
+  this blacklisted the host's own address. Also: a packet that raises in the
+  callback is now logged once per error type instead of per packet (the engine
+  logs every rule error, which churned the rotating log on busy captures).
 - **SQL limit binding** — `AttackStore._time_range_clause()` returns `[]`, and
   `get_top_attackers()` bound `str(limit)` as the only parameter, so `LIMIT ?`
   was a **bound** parameter (affinity applied) rather than interpolated text.

@@ -18,7 +18,9 @@ Auto-blocks are always written to the DB and to blocked_ips.txt. The host
 firewall is only touched when --block-cmd is given: the GUI's netsh rules are
 Windows-only, so the command is what makes this file portable restraint.
 
-    python antiddos_cli.py --block-cmd "netsh advfirewall firewall add rule name=Auto-Blocked-IP-{ip} dir=in action=block remoteip={ip}"
+    python antiddos_cli.py --block-cmd \
+        "netsh advfirewall firewall add rule name=Auto-Blocked-IP-{ip} dir=in \
+         action=block remoteip={ip}"
     sudo python antiddos_cli.py --block-cmd "ufw insert 1 deny from {ip}"
 """
 from __future__ import annotations
@@ -54,6 +56,7 @@ DEFAULTS: Dict[str, Any] = {
 EXCLUDED_PATH = "excluded_ips.txt"
 BLOCKED_PATH = "blocked_ips.txt"
 GEOIP_PATH = "GeoLite2-Country.mmdb"
+ARPHRD_ETHER = "1"  # /sys/class/net type value for Ethernet NICs
 
 log = logging.getLogger("antiddos.cli")
 
@@ -65,6 +68,58 @@ def _load_excluded(path: str) -> Set[str]:
             return {ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")}
     except OSError:
         return set()
+
+
+def _is_ether(iface: str) -> bool:
+    """True when iface is an Ethernet NIC (only those take an "ether" clause)."""
+    if not iface:
+        return False
+    try:
+        with open(os.path.join("/sys/class/net", iface, "type"), encoding="ascii") as fh:
+            return fh.read().strip() == ARPHRD_ETHER
+    except OSError:
+        return False
+
+
+def _local_ipv4() -> str:
+    """All local IPv4 addresses as one BPF expression; '' when unknown."""
+    local = set()
+    ip = None
+    try:
+        with open("/proc/net/fib_trie", encoding="ascii") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] in ("|--", "+--"):
+                    ip = parts[1]                          # "|-- 192.168.1.5"
+                elif len(parts) == 3 and parts[0] == "/32":
+                    if parts[1] == "host" and ip and ip != "0.0.0.0":
+                        local.add(ip)                      # "/32 host LOCAL"
+    except OSError:
+        return ""
+    return " or ".join(f"dst host {addr}" for addr in sorted(local))
+
+
+def _capture_filter(iface: str, user_bpf: str) -> str:
+    """Live-capture filter: user filter, inbound only, minus our own frames.
+
+    Inbound-only matters because the engine counts every sniffed packet and
+    the CLI auto-blocks per source IP. On a forwarding host (ip_forward=1)
+    outbound traffic toward NAT can leave with a local source address that is
+    not the NIC MAC, so without the dst clause the host records attacks "from
+    itself" and blacklists its own address.
+    """
+    expr = user_bpf or "ip"
+    local = _local_ipv4()
+    if local:
+        expr = f"({expr}) and ({local})"
+    if not _is_ether(iface):
+        return expr
+    try:
+        with open(os.path.join("/sys/class/net", iface, "address"), encoding="ascii") as fh:
+            mac = fh.read().strip()
+    except OSError:
+        return expr
+    return f"{expr} and not (ether src {mac} or ether dst {mac})" if mac else expr
 
 
 def setup_logging(cfg: Dict[str, Any]) -> None:
@@ -99,6 +154,26 @@ def _append_once(path: str, ip: str) -> None:
             fh.write(ip + "\n")
     except OSError as exc:
         log.error("cannot write %s: %s", path, exc)
+
+
+def _noise_guarded(analyze: Any) -> Any:
+    """Wrap the packet callback so a bad packet is reported once, not per packet.
+
+    The engine logs every rule error, so one undecodable packet inside a busy
+    capture floods the rotating log and evicts the real history.
+    """
+    seen = set()
+
+    def guard(packet: Any) -> None:
+        try:
+            analyze(packet)
+        except Exception as exc:  # noqa: BLE001 - logged once per error type
+            key = type(exc).__name__
+            if key not in seen:
+                seen.add(key)
+                log.debug("packet analysis error (%s): %s", key, exc)
+
+    return guard
 
 
 def _stats(db_path: str) -> int:
@@ -227,14 +302,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             log.info("replay finished: %d attack events recorded", store.total_attacks())
             return 0
 
-        opts: Dict[str, Any] = {"prn": engine.analyze_packet, "store": False,
-                                "stop_filter": lambda _p: stop.is_set()}
+        opts: Dict[str, Any] = {"prn": _noise_guarded(engine.analyze_packet),
+                                "store": False,
+                                "stop_filter": lambda _p: bool(stop.is_set())}
         if args.iface:
             opts["iface"] = args.iface
-        if args.bpf:
-            opts["filter"] = args.bpf
+        opts["filter"] = _capture_filter(args.iface or "", args.bpf)
+        log.info("capture filter: %s", opts["filter"])
         if args.duration > 0:
-            threading.Timer(args.duration, stop.set).start()
+            opts["timeout"] = args.duration
 
         log.info("capturing")
         sniff(**opts)
