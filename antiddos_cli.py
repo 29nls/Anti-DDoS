@@ -314,6 +314,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         log.info("capturing")
         sniff(**opts)
+        # sniff() returns here; say so before shutdown so a stalled exit is
+        # visible in the log instead of looking like a live capture.
         log.info("capture stopped")
         return 0
     except PermissionError:
